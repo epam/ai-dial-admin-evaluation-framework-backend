@@ -132,9 +132,10 @@ Two different credentials are involved:
   with a credential allowed to delete other users' schedules (a service account) is not implemented yet; for a row
   whose schedule is truly gone it would get a 404 too and could then drop the row. Its owner can still pause or delete
   an orphan through `/schedules/{id}`; edit and resume answer `404` because the suite is gone. The explicit
-  `DELETE /schedules/{id}` is different: it treats a scheduler `404` as already deleted and removes the link (so a
-  non-owner calling it removes only EF's link, never the schedule), and other scheduler errors fail the call and keep
-  the link.
+  `DELETE /schedules/{id}` follows the same rule: the link is removed only after the scheduler confirmed the delete, and
+  any scheduler error including `404` fails the call (as `502`) and keeps the link, so a non-owner cannot drop EF's
+  record of someone else's schedule. The cost: a link whose schedule vanished in the scheduler cannot be removed through
+  EF (it is omitted from the list) until the cleanup job exists.
 - Create is two steps (scheduler, then link). If saving the link fails EF deletes the schedule again; if that also
   fails, the schedule can fire without being manageable (logged at WARN).
 - Fires are matched to runs through the scheduler's recorded response; if the scheduler stops recording it (or changes
@@ -151,7 +152,7 @@ Two different credentials are involved:
 | Configuration (`dial.scheduler.*`, a blank callback URL rejects schedule create/edit with 400) | `configuration.properties.scheduler.SchedulerProperties` |
 | HTTP client, no retry, errors as `DialCoreClientException` | `client.scheduler.DialSchedulerClient` (+ `SchedulerClientConfiguration`, `dto/`) |
 | Orchestration, link handling, compensation | `service.domain.TestSuiteScheduleService` |
-| Delete a schedule or all of a suite's schedules (scheduler first, 404 tolerated); used by suite deletion | `service.domain.TestSuiteScheduleCleanupService` |
+| Delete a schedule or all of a suite's schedules (scheduler first, link kept on any scheduler error); used by suite deletion | `service.domain.TestSuiteScheduleCleanupService` |
 | Scheduler request (URL with `scheduleRef`, payload, timezone) | `service.domain.ScheduleRequestBuilder`, `ScheduleCronMapper` |
 | Resolve a callback `scheduleRef` to a schedule id (own repository only) | `service.domain.ScheduleRefResolver` |
 | Scheduled run name (`<name> #<seq>`) | `service.domain.ScheduledRunNameFormatter` |

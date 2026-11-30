@@ -409,13 +409,13 @@ public abstract class TestSuiteScheduleFunctionalTests extends BaseFunctionalTes
     }
 
     @Test
-    @DisplayName("Should remove the link and answer 204 when the scheduler has already lost the schedule")
-    void shouldDeleteLinkWhenSchedulerAlreadyLostSchedule() {
+    @DisplayName("Should keep the link and answer 502 when the scheduler answers 404 on delete (absent or not owned)")
+    void shouldKeepLinkWhenSchedulerAnswersNotFoundOnDelete() {
         final String id = create(suiteId, request("Nightly")).getBody().getId();
         scheduler().forget(id);
 
-        assertThat(delete(id).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
-        assertThat(repository.findById(id)).isEmpty();
+        assertThat(delete(id).getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
+        assertThat(repository.findById(id)).isPresent();
     }
 
     @Test

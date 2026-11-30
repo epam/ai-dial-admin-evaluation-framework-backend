@@ -98,7 +98,7 @@ Status: **Implemented**
 - **THEN** the scheduler receives a PUT with the new trigger and the unchanged target URL, and the mapping row is unchanged
 
 ### Requirement: Pause, resume and delete
-The system SHALL provide `POST /api/v1/schedules/{scheduleId}/pause` and `/resume`, calling the matching scheduler endpoints and returning the updated schedule. `DELETE /api/v1/schedules/{scheduleId}` SHALL delete the schedule in the scheduler (a scheduler 404 SHALL be tolerated) and then delete the mapping row. Already-started runs SHALL NOT be affected.
+The system SHALL provide `POST /api/v1/schedules/{scheduleId}/pause` and `/resume`, calling the matching scheduler endpoints and returning the updated schedule. `DELETE /api/v1/schedules/{scheduleId}` SHALL delete the schedule in the scheduler and then delete the mapping row; any scheduler error, including 404 (the scheduler answers 404 both for an unknown schedule and for one the caller does not own), SHALL fail the call and keep the mapping row. Already-started runs SHALL NOT be affected.
 Status: **Implemented**
 
 #### Scenario: Pause
@@ -109,9 +109,9 @@ Status: **Implemented**
 - **WHEN** the caller deletes a mapped schedule
 - **THEN** the scheduler delete endpoint is called, the mapping row is removed, and previously created test suite runs remain unchanged
 
-#### Scenario: Delete when scheduler already lost it
+#### Scenario: Delete when the scheduler answers 404
 - **WHEN** the scheduler answers 404 on delete
-- **THEN** the mapping row is still removed and the response is 204
+- **THEN** the response is 502 and the mapping row is kept
 
 ### Requirement: Schedule fire history
 `GET /api/v1/schedules/{scheduleId}/runs` SHALL proxy the scheduler's run history for a mapped schedule, returning each fire's id, status (`success`, `error`, `in_progress`, `missed`) and start and end time (epoch milliseconds), passing through the page parameters.

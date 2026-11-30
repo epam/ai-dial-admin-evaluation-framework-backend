@@ -382,16 +382,16 @@ class TestSuiteScheduleServiceTest {
     }
 
     @Test
-    @DisplayName("shouldDeleteMappingRowEvenWhenSchedulerAlreadyLostTheSchedule")
-    void shouldTolerateSchedulerNotFoundOnDelete() {
+    @DisplayName("shouldKeepMappingRowWhenSchedulerAnswersNotFoundBecauseItCannotTellAbsentFromNotOwned")
+    void shouldKeepLinkWhenSchedulerAnswersNotFoundOnDelete() {
         when(repository.findById("sch-1")).thenReturn(Optional.of(link("sch-1")));
-        doThrow(new DialCoreClientException(HttpStatus.NOT_FOUND, "gone"))
+        doThrow(new DialCoreClientException(HttpStatus.NOT_FOUND, "not found"))
                 .when(schedulerClient)
                 .delete("sch-1");
 
-        service.delete("sch-1");
+        assertThatThrownBy(() -> service.delete("sch-1")).isInstanceOf(DialCoreClientException.class);
 
-        verify(repository).deleteById("sch-1");
+        verify(repository, never()).deleteById(any());
     }
 
     @Test

@@ -78,15 +78,15 @@ class TestSuiteScheduleCleanupServiceTest {
     }
 
     @Test
-    @DisplayName("shouldTreatAScheduleAlreadyMissingFromTheSchedulerAsDeletedWhenDeletingASingleSchedule")
-    void shouldTolerateNotFoundOnSingleScheduleDelete() {
-        doThrow(new DialCoreClientException(HttpStatus.NOT_FOUND, "gone"))
+    @DisplayName("shouldRethrowNotFoundAndKeepTheMappingRowWhenDeletingASingleSchedule")
+    void shouldRethrowNotFoundOnSingleScheduleDelete() {
+        doThrow(new DialCoreClientException(HttpStatus.NOT_FOUND, "not found"))
                 .when(schedulerClient)
                 .delete("sch-1");
 
-        service.deleteSchedule("sch-1");
+        assertThatThrownBy(() -> service.deleteSchedule("sch-1")).isInstanceOf(DialCoreClientException.class);
 
-        verify(repository).deleteById("sch-1");
+        verify(repository, never()).deleteById(any());
     }
 
     @Test

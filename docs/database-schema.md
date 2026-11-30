@@ -24,7 +24,7 @@ This document describes the current database schema as implemented by Flyway mig
 | `metric_declaration_versions` | Schema versions per metric declaration | `id` (VARCHAR(36)) |
 | `test_suite_metric_definitions` | Metric applications within a test suite | `id` (VARCHAR(36)) |
 | `run_metric_snapshots` | Metric definition snapshots per computation batch; FK to `test_suite_runs` with CASCADE | `id` (VARCHAR(36)) |
-| `test_suite_schedules` | Link from a test suite to a schedule stored in the DIAL Core scheduler application; FK to `test_suites` with CASCADE | `schedule_id` (VARCHAR(255)) |
+| `test_suite_schedules` | Link from a test suite to a schedule stored in the DIAL Core scheduler application; no FK to `test_suites` (a row outlives its suite when the schedule could not be removed) | `schedule_id` (VARCHAR(255)) |
 
 ### Analytics Database
 
@@ -734,7 +734,7 @@ Mapping between a test suite and a schedule that lives in the DIAL Core schedule
 | Column | Type | Nullable | Default | Description |
 |--------|------|----------|---------|-------------|
 | `schedule_id` | VARCHAR(255) | NOT NULL | - | Primary key; opaque schedule id assigned by the scheduler |
-| `test_suite_id` | VARCHAR(36) | NOT NULL | - | FK to `test_suites.id` (CASCADE DELETE); the suite the schedule runs |
+| `test_suite_id` | VARCHAR(36) | NOT NULL | - | The suite the schedule runs (`test_suites.id`); deliberately **not** a foreign key, see below |
 | `created_by` | VARCHAR(255) | NOT NULL | - | Author resolved from the caller at creation time |
 | `created_at` | BIGINT | NOT NULL | - | Creation timestamp (epoch milliseconds) |
 | `schedule_ref` | VARCHAR(36) | NULL | - | EF-generated reference carried in the schedule's callback URL (`?scheduleRef=...`) and resolved back to this schedule when the scheduler fires. NULL for schedules created before V1.40; they get one the first time they are edited |
@@ -745,11 +745,9 @@ Mapping between a test suite and a schedule that lives in the DIAL Core schedule
 
 ### Foreign Keys
 
-| Column | References | On Delete |
-|--------|------------|-----------|
-| `test_suite_id` | `test_suites(id)` | CASCADE |
+None. `test_suite_id` has no foreign key to `test_suites`, on purpose.
 
-Deleting a suite deletes its mapping rows. It does **not** delete the schedule in the scheduler, which keeps firing (and fails with 404 on the suite) until it is removed there.
+Deleting a suite first tries to delete its schedules in the scheduler (best effort) and removes the mapping row of each schedule the scheduler confirmed deleted. Any scheduler error, including 404 (the scheduler answers 404 both for an unknown schedule and for one the caller does not own), is logged at WARN and the mapping row is **kept**, so the suite deletion is never blocked and the schedule can still be found later: a row whose `test_suite_id` has no matching `test_suites.id` (`LEFT JOIN test_suites ... WHERE test_suites.id IS NULL`) is an orphaned schedule that a cleanup with a suitable credential can delete. Until then the schedule keeps firing and fails with 404 on the suite. Referential integrity for new rows is enforced by `TestSuiteScheduleService.create`.
 
 ### Indexes
 
@@ -1177,7 +1175,7 @@ When used as a suite's `overallScore`, `roc_auc` resolves as a `CustomFunction` 
 | V1.36 | `V1.36__AddIdsToDatasetSchemaFields.sql` | Data-only backfill: adds a server-assigned string `id` (UUID) to every field of `datasets.test_case_schema` that lacks one or has `"id": null`. Preserves array order; leaves existing ids and non-array values untouched; idempotent; does not bump `version`/`updated_at_ms`. |
 | V1.37 | `V1.37__AddRoutesRefToTestSuites.sql` | Added nullable `routes_ref` JSONB to `test_suites` for canonical global DIAL Core Route identity metadata on ROUTE suites. |
 | V1.38 | `V1.38__BackfillStartedAtForNeverStartedRuns.sql` | Data-only backfill: sets `started_at_ms = completed_at_ms` (zero duration) on FAILED/CANCELLED `test_suite_runs` rows with NULL `started_at_ms` and non-NULL `completed_at_ms` — runs that ended while still PENDING (restart reconciliation, snapshot or DIAL route-trigger failure, cancel while PENDING), matching what the repository now writes for such runs. |
-| V1.39 | `V1.39__CreateTestSuiteSchedulesTable.sql` | Created `test_suite_schedules` (`schedule_id` PK, `test_suite_id` FK to `test_suites(id)` ON DELETE CASCADE, `created_by`, `created_at`) with index `idx_test_suite_schedules_suite` on `(test_suite_id, created_at DESC)`: the suite-to-schedule link for schedules stored in the DIAL Core scheduler. |
+| V1.39 | `V1.39__CreateTestSuiteSchedulesTable.sql` | Created `test_suite_schedules` (`schedule_id` PK, `test_suite_id` without a foreign key to `test_suites` so a row can outlive its suite, `created_by`, `created_at`) with index `idx_test_suite_schedules_suite` on `(test_suite_id, created_at DESC)`: the suite-to-schedule link for schedules stored in the DIAL Core scheduler. |
 | V1.40 | `V1.40__AddScheduleTagging.sql` | Added nullable `test_suite_runs.schedule_id` (no FK; partial index `idx_test_suite_runs_schedule` on `(schedule_id, created_at_ms DESC)`) so runs started by a schedule are tagged and filterable, and nullable `test_suite_schedules.schedule_ref` (unique partial index `uq_test_suite_schedules_ref`) carrying the callback reference that is resolved to the schedule id when the scheduler fires. |
 
 ### Analytics Database (`db/migration/analytics/POSTGRES/`)

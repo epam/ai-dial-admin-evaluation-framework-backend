@@ -52,6 +52,7 @@ public class TestSuiteScheduleService {
     private final AuthorResolver authorResolver;
     private final ScheduleFireRunResolver fireRunResolver;
     private final TestSuiteRunService testSuiteRunService;
+    private final TestSuiteScheduleCleanupService cleanupService;
     private final Clock clock;
 
     /**
@@ -101,9 +102,13 @@ public class TestSuiteScheduleService {
         return fetchActive(link).orElseThrow(() -> scheduleNotFound(scheduleId));
     }
 
-    /** Replaces name, description, cron, timezone and run configuration; the suite of a schedule never changes. */
+    /**
+     * Replaces name, description, cron, timezone and run configuration; the suite of a schedule never changes. A
+     * schedule whose suite was deleted (kept after a failed scheduler cleanup) cannot be edited.
+     */
     public TestSuiteScheduleResponseDto update(String scheduleId, TestSuiteScheduleRequestDto request) {
         final TestSuiteSchedule link = requireLink(scheduleId);
+        requireSuite(link.getTestSuiteId());
         runConfigValidator.validate(request.getRunConfig());
         final String existingRef = link.getScheduleRef();
         final String scheduleRef =
@@ -123,23 +128,17 @@ public class TestSuiteScheduleService {
         return mapper.toDto(schedulerClient.pause(scheduleId), link);
     }
 
+    /** Resuming a schedule whose suite was deleted is rejected: it could only fire into a 404. */
     public TestSuiteScheduleResponseDto resume(String scheduleId) {
         final TestSuiteSchedule link = requireLink(scheduleId);
+        requireSuite(link.getTestSuiteId());
         return mapper.toDto(schedulerClient.resume(scheduleId), link);
     }
 
     /** Deletes the schedule in the scheduler (already gone is fine), then its mapping row. Started runs are kept. */
     public void delete(String scheduleId) {
         requireLink(scheduleId);
-        try {
-            schedulerClient.delete(scheduleId);
-        } catch (DialCoreClientException e) {
-            if (!isNotFound(e)) {
-                throw e;
-            }
-            log.info("Schedule {} was already absent from the scheduler: {}", scheduleId, e.getMessage(), e);
-        }
-        repository.deleteById(scheduleId);
+        cleanupService.deleteSchedule(scheduleId);
     }
 
     /**

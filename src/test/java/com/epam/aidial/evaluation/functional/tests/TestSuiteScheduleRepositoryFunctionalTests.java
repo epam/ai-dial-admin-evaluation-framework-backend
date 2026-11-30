@@ -10,10 +10,10 @@ import com.epam.aidial.evaluation.data.db.model.filter.FilterCondition;
 import com.epam.aidial.evaluation.data.db.model.filter.FilterOperator;
 import com.epam.aidial.evaluation.data.db.model.pagination.Page;
 import com.epam.aidial.evaluation.data.db.model.pagination.PageRequest;
+import com.epam.aidial.evaluation.data.db.repository.TestSuiteRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteRunRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteScheduleRepository;
 import com.epam.aidial.evaluation.functional.helper.MetaTestDataHelper;
-import com.epam.aidial.evaluation.service.domain.dto.TestSuiteDeleteResponseDto;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,8 +21,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
 
 @DisplayName("Test Suite Schedule Repository Functional Tests")
 public abstract class TestSuiteScheduleRepositoryFunctionalTests extends BaseFunctionalTest {
@@ -32,6 +30,9 @@ public abstract class TestSuiteScheduleRepositoryFunctionalTests extends BaseFun
 
     @Autowired
     private TestSuiteScheduleRepository repository;
+
+    @Autowired
+    private TestSuiteRepository testSuiteRepository;
 
     @Autowired
     private TestSuiteRunRepository runRepository;
@@ -66,14 +67,6 @@ public abstract class TestSuiteScheduleRepositoryFunctionalTests extends BaseFun
     }
 
     @Test
-    @DisplayName("Should reject a mapping row for a non-existent suite")
-    void shouldRejectUnknownSuite() {
-        TestSuiteSchedule orphan = schedule("sch-orphan", UUID.randomUUID(), 1_000L);
-
-        assertThatThrownBy(() -> repository.save(orphan)).isInstanceOf(DataIntegrityViolationException.class);
-    }
-
-    @Test
     @DisplayName("Should page only the requested suite's rows, newest first, with totals")
     void shouldPageBySuiteNewestFirst() {
         metaTestDataHelper.createTestSuiteSchedule(suiteId, "sch-old", "alice", 1_000L);
@@ -96,6 +89,18 @@ public abstract class TestSuiteScheduleRepositoryFunctionalTests extends BaseFun
     }
 
     @Test
+    @DisplayName("Should list all of a suite's mapping rows newest first and none of another suite's")
+    void shouldFindAllByTestSuiteIdNewestFirst() {
+        metaTestDataHelper.createTestSuiteSchedule(suiteId, "sch-old", "alice", 1_000L);
+        metaTestDataHelper.createTestSuiteSchedule(suiteId, "sch-new", "alice", 3_000L);
+        metaTestDataHelper.createTestSuiteSchedule(otherSuiteId, "sch-other", "bob", 4_000L);
+
+        assertThat(repository.findAllByTestSuiteId(suiteId))
+                .extracting(TestSuiteSchedule::getScheduleId)
+                .containsExactly("sch-new", "sch-old");
+    }
+
+    @Test
     @DisplayName("Should delete a mapping row and report whether a row was removed")
     void shouldDeleteById() {
         metaTestDataHelper.createTestSuiteSchedule(suiteId, "sch-1", "alice", 1_000L);
@@ -106,16 +111,15 @@ public abstract class TestSuiteScheduleRepositoryFunctionalTests extends BaseFun
     }
 
     @Test
-    @DisplayName("Should delete a suite's mapping rows by foreign-key cascade when the suite is deleted")
-    void shouldCascadeOnSuiteDelete() {
+    @DisplayName("Should keep a suite's mapping rows when the suite is deleted, so they can be cleaned up later")
+    void shouldKeepRowsWhenSuiteDeleted() {
         metaTestDataHelper.createTestSuiteSchedule(suiteId, "sch-1", "alice", 1_000L);
         metaTestDataHelper.createTestSuiteSchedule(otherSuiteId, "sch-2", "alice", 2_000L);
 
-        var response = restTemplate.exchange(
-                apiUrl("/test-suites/" + suiteId), HttpMethod.DELETE, null, TestSuiteDeleteResponseDto.class);
+        var deleted = testSuiteRepository.deleteById(suiteId);
 
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(repository.findById("sch-1")).isEmpty();
+        assertThat(deleted).isTrue();
+        assertThat(repository.findById("sch-1")).isPresent();
         assertThat(repository.findById("sch-2")).isPresent();
     }
 

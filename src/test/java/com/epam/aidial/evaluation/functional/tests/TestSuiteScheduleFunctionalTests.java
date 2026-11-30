@@ -291,16 +291,70 @@ public abstract class TestSuiteScheduleFunctionalTests extends BaseFunctionalTes
     }
 
     @Test
-    @DisplayName("Should keep the schedule in the scheduler but drop the link when the suite is deleted")
-    void shouldDropLinkButNotScheduleWhenSuiteDeleted() {
-        final String id = create(suiteId, request("Nightly")).getBody().getId();
+    @DisplayName("Should remove the suite's schedules from the scheduler and drop the links when the suite is deleted")
+    void shouldRemoveSchedulesFromSchedulerWhenSuiteDeleted() {
+        final String first = create(suiteId, request("Nightly")).getBody().getId();
+        final String second = create(suiteId, request("Weekly")).getBody().getId();
 
         final ResponseEntity<TestSuiteDeleteResponseDto> deleted = restTemplate.exchange(
                 apiUrl("/test-suites/" + suiteId), HttpMethod.DELETE, null, TestSuiteDeleteResponseDto.class);
 
         assertThat(deleted.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(repository.findById(id)).isEmpty();
+        assertThat(repository.findById(first)).isEmpty();
+        assertThat(repository.findById(second)).isEmpty();
+        assertThat(scheduler().contains(first)).isFalse();
+        assertThat(scheduler().contains(second)).isFalse();
+    }
+
+    @Test
+    @DisplayName("Should still delete the suite but keep the schedule's link when the scheduler fails to delete it")
+    void shouldDeleteSuiteButKeepLinkWhenSchedulerFailsOnSuiteDeletion() {
+        final String id = create(suiteId, request("Nightly")).getBody().getId();
+        scheduler().failNext(404);
+
+        final ResponseEntity<String> deleted =
+                restTemplate.exchange(apiUrl("/test-suites/" + suiteId), HttpMethod.DELETE, null, String.class);
+
+        assertThat(deleted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(repository.findById(id)).isPresent();
         assertThat(scheduler().contains(id)).isTrue();
+        assertThat(restTemplate
+                        .getForEntity(apiUrl("/test-suites/" + suiteId), String.class)
+                        .getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("Should reject editing and resuming a kept schedule of a deleted suite but allow pausing and deleting")
+    void shouldRestrictKeptScheduleOfDeletedSuite() {
+        final String id = create(suiteId, request("Nightly")).getBody().getId();
+        scheduler().failNext(404);
+        restTemplate.exchange(apiUrl("/test-suites/" + suiteId), HttpMethod.DELETE, null, String.class);
+
+        assertThat(exchange("/schedules/" + id, HttpMethod.PUT, jsonEntity(request("Renamed")), String.class)
+                        .getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(exchange("/schedules/" + id + "/resume", HttpMethod.POST, null, String.class)
+                        .getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(exchange("/schedules/" + id + "/pause", HttpMethod.POST, null, String.class)
+                        .getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(delete(id).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(repository.findById(id)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Should delete the suite but keep the link when the scheduler answers 404 (absent or not owned)")
+    void shouldDeleteSuiteButKeepLinkWhenSchedulerAnswersNotFound() {
+        final String id = create(suiteId, request("Nightly")).getBody().getId();
+        scheduler().forget(id);
+
+        final ResponseEntity<TestSuiteDeleteResponseDto> deleted = restTemplate.exchange(
+                apiUrl("/test-suites/" + suiteId), HttpMethod.DELETE, null, TestSuiteDeleteResponseDto.class);
+
+        assertThat(deleted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(repository.findById(id)).isPresent();
     }
 
     @Test

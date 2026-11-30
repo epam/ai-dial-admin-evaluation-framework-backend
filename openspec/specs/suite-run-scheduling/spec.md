@@ -22,16 +22,24 @@ Status: **Implemented**
 - **THEN** the request is rejected with HTTP 400
 
 ### Requirement: Suite-to-schedule mapping
-The system SHALL persist, in the meta table `test_suite_schedules`, one row per schedule created through EF with `schedule_id` (primary key), `test_suite_id` (foreign key to `test_suites` with `ON DELETE CASCADE`), `created_by` and `created_at` (epoch milliseconds). Cron, run configuration, state and history SHALL NOT be stored locally. Every schedule operation by id SHALL require a mapping row and SHALL respond 404 for an id without one.
+The system SHALL persist, in the meta table `test_suite_schedules`, one row per schedule created through EF with `schedule_id` (primary key), `test_suite_id` (no foreign key, so a row can outlive its suite), `created_by` and `created_at` (epoch milliseconds). Cron, run configuration, state and history SHALL NOT be stored locally. Every schedule operation by id SHALL require a mapping row and SHALL respond 404 for an id without one.
 Status: **Implemented**
 
 #### Scenario: Unmapped schedule id
 - **WHEN** a caller requests `GET /api/v1/schedules/{id}` for an id that exists in the scheduler but has no mapping row
 - **THEN** the response is 404 and the scheduler is not called
 
-#### Scenario: Suite deletion removes the mapping
-- **WHEN** a test suite is deleted
-- **THEN** its mapping rows are deleted by the foreign-key cascade
+#### Scenario: Suite deletion removes the schedules and their mapping rows
+- **WHEN** a test suite with mapped schedules is deleted
+- **THEN** each of its schedules is deleted in the scheduler before the suite is removed, and the mapping row of every schedule the scheduler confirmed deleted is deleted
+
+#### Scenario: Scheduler failure does not block suite deletion and keeps the mapping row
+- **WHEN** a test suite is deleted and the scheduler fails to delete one of its schedules, including with 404 (the scheduler answers 404 for a schedule the caller does not own as well as for an unknown id, so 404 is not treated as already deleted)
+- **THEN** a warning naming the schedule and suite is logged, the remaining schedules are still processed, the suite is deleted, and the mapping row of the schedule that could not be deleted is kept so the schedule can be cleaned up later
+
+#### Scenario: Schedule of a deleted suite
+- **WHEN** a mapping row refers to a suite that no longer exists
+- **THEN** edit and resume answer 404, while get, pause and delete still work for the schedule's owner
 
 ### Requirement: Create a suite schedule
 `POST /api/v1/test-suites/{suiteId}/schedules` SHALL create a schedule in the DIAL Core scheduler app by calling `POST {core}/v1/deployments/applications/{appId}/route/v1/schedules/` with: `display_name` from the request name, `description` if given, `service_id` from configuration, `timezone` from the request (default `UTC`), `trigger.cron.fields` from the request cron, and `properties` = `{target_type: "rest", method: "POST", url: "{callbackBaseUrl}/api/v1/test-suites/{suiteId}/runs?scheduleRef=<ref>", payload: {runConfig: <request runConfig>}, timeout: <timeout-seconds>}`. The call SHALL carry the caller's credential. `<ref>` is an EF-generated UUID stored with the schedule's link row (see *Runs are tagged with the schedule that started them*). After the scheduler accepts it, the system SHALL insert the mapping row and return 201 with the schedule (id, name, suite id, cron, timezone, runConfig, paused, next run time and created/updated timestamps as epoch milliseconds).

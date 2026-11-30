@@ -83,6 +83,14 @@ public class PostgresTestSuiteScheduleRepository implements TestSuiteScheduleRep
     }
 
     @Override
+    public List<TestSuiteSchedule> findAllByTestSuiteId(UUID testSuiteId) {
+        return dsl.selectFrom(TEST_SUITE_SCHEDULES)
+                .where(TEST_SUITE_SCHEDULES.TEST_SUITE_ID.eq(testSuiteId.toString()))
+                .orderBy(TEST_SUITE_SCHEDULES.CREATED_AT.desc(), TEST_SUITE_SCHEDULES.SCHEDULE_ID.asc())
+                .fetch(recordMapper::map);
+    }
+
+    @Override
     public boolean deleteById(String scheduleId) {
         return dsl.deleteFrom(TEST_SUITE_SCHEDULES)
                         .where(TEST_SUITE_SCHEDULES.SCHEDULE_ID.eq(scheduleId))

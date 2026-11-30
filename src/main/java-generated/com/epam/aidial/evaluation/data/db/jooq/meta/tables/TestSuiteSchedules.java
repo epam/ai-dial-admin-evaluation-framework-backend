@@ -7,7 +7,6 @@ package com.epam.aidial.evaluation.data.db.jooq.meta.tables;
 import com.epam.aidial.evaluation.data.db.jooq.meta.Indexes;
 import com.epam.aidial.evaluation.data.db.jooq.meta.Keys;
 import com.epam.aidial.evaluation.data.db.jooq.meta.Meta;
-import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuites.TestSuitesPath;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.records.TestSuiteSchedulesRecord;
 
 import java.util.Arrays;
@@ -16,14 +15,10 @@ import java.util.List;
 
 import org.jooq.Condition;
 import org.jooq.Field;
-import org.jooq.ForeignKey;
 import org.jooq.Index;
-import org.jooq.InverseForeignKey;
 import org.jooq.Name;
-import org.jooq.Path;
 import org.jooq.PlainSQL;
 import org.jooq.QueryPart;
-import org.jooq.Record;
 import org.jooq.SQL;
 import org.jooq.Schema;
 import org.jooq.Stringly;
@@ -113,39 +108,6 @@ public class TestSuiteSchedules extends TableImpl<TestSuiteSchedulesRecord> {
         this(DSL.name("test_suite_schedules"), null);
     }
 
-    public <O extends Record> TestSuiteSchedules(Table<O> path, ForeignKey<O, TestSuiteSchedulesRecord> childPath, InverseForeignKey<O, TestSuiteSchedulesRecord> parentPath) {
-        super(path, childPath, parentPath, TEST_SUITE_SCHEDULES);
-    }
-
-    /**
-     * A subtype implementing {@link Path} for simplified path-based joins.
-     */
-    public static class TestSuiteSchedulesPath extends TestSuiteSchedules implements Path<TestSuiteSchedulesRecord> {
-
-        private static final long serialVersionUID = 1L;
-        public <O extends Record> TestSuiteSchedulesPath(Table<O> path, ForeignKey<O, TestSuiteSchedulesRecord> childPath, InverseForeignKey<O, TestSuiteSchedulesRecord> parentPath) {
-            super(path, childPath, parentPath);
-        }
-        private TestSuiteSchedulesPath(Name alias, Table<TestSuiteSchedulesRecord> aliased) {
-            super(alias, aliased);
-        }
-
-        @Override
-        public TestSuiteSchedulesPath as(String alias) {
-            return new TestSuiteSchedulesPath(DSL.name(alias), this);
-        }
-
-        @Override
-        public TestSuiteSchedulesPath as(Name alias) {
-            return new TestSuiteSchedulesPath(alias, this);
-        }
-
-        @Override
-        public TestSuiteSchedulesPath as(Table<?> alias) {
-            return new TestSuiteSchedulesPath(alias.getQualifiedName(), this);
-        }
-    }
-
     @Override
     public Schema getSchema() {
         return aliased() ? null : Meta.META;
@@ -159,23 +121,6 @@ public class TestSuiteSchedules extends TableImpl<TestSuiteSchedulesRecord> {
     @Override
     public UniqueKey<TestSuiteSchedulesRecord> getPrimaryKey() {
         return Keys.TEST_SUITE_SCHEDULES_PKEY;
-    }
-
-    @Override
-    public List<ForeignKey<TestSuiteSchedulesRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.TEST_SUITE_SCHEDULES__FK_TEST_SUITE_SCHEDULES_SUITE);
-    }
-
-    private transient TestSuitesPath _testSuites;
-
-    /**
-     * Get the implicit join path to the <code>meta.test_suites</code> table.
-     */
-    public TestSuitesPath testSuites() {
-        if (_testSuites == null)
-            _testSuites = new TestSuitesPath(this, Keys.TEST_SUITE_SCHEDULES__FK_TEST_SUITE_SCHEDULES_SUITE, null);
-
-        return _testSuites;
     }
 
     @Override

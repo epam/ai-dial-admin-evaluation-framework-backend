@@ -101,6 +101,7 @@ class TestSuiteScheduleServiceTest {
                 authorResolver,
                 fireRunResolver,
                 testSuiteRunService,
+                new TestSuiteScheduleCleanupService(schedulerClient, repository),
                 Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
     }
 
@@ -285,6 +286,7 @@ class TestSuiteScheduleServiceTest {
         final SchedulerScheduleResponse remote = remote("sch-1");
         final TestSuiteScheduleResponseDto dto = new TestSuiteScheduleResponseDto();
         when(repository.findById("sch-1")).thenReturn(Optional.of(link));
+        when(testSuiteService.existsById(SUITE_ID)).thenReturn(true);
         when(requestBuilder.build(SUITE_ID, request, "ref-existing")).thenReturn(body);
         when(schedulerClient.update("sch-1", body)).thenReturn(remote);
         when(mapper.toDto(remote, link)).thenReturn(dto);
@@ -305,6 +307,7 @@ class TestSuiteScheduleServiceTest {
         final SchedulerScheduleResponse remote = remote("sch-1");
         final ArgumentCaptor<String> refCaptor = ArgumentCaptor.forClass(String.class);
         when(repository.findById("sch-1")).thenReturn(Optional.of(link));
+        when(testSuiteService.existsById(SUITE_ID)).thenReturn(true);
         when(requestBuilder.build(eq(SUITE_ID), eq(request), refCaptor.capture()))
                 .thenReturn(body);
         when(schedulerClient.update("sch-1", body)).thenReturn(remote);
@@ -326,6 +329,7 @@ class TestSuiteScheduleServiceTest {
         final TestSuiteScheduleRequestDto request = request();
         final SchedulerScheduleRequest body = SchedulerScheduleRequest.builder().build();
         when(repository.findById("sch-1")).thenReturn(Optional.of(link));
+        when(testSuiteService.existsById(SUITE_ID)).thenReturn(true);
         when(requestBuilder.build(eq(SUITE_ID), eq(request), anyString())).thenReturn(body);
         when(schedulerClient.update("sch-1", body))
                 .thenThrow(new DialCoreClientException(HttpStatus.SERVICE_UNAVAILABLE, "down"));
@@ -333,6 +337,27 @@ class TestSuiteScheduleServiceTest {
         assertThatThrownBy(() -> service.update("sch-1", request)).isInstanceOf(DialCoreClientException.class);
 
         verify(repository, never()).updateRef(any(), any());
+    }
+
+    @Test
+    @DisplayName("shouldRejectEditAndResumeOfAScheduleWhoseSuiteWasDeletedButStillAllowPauseAndDelete")
+    void shouldRejectEditAndResumeForOrphanedSchedule() {
+        final TestSuiteSchedule link = link("sch-1");
+        final SchedulerScheduleResponse paused = remote("sch-1");
+        final TestSuiteScheduleResponseDto pausedDto = new TestSuiteScheduleResponseDto();
+        when(repository.findById("sch-1")).thenReturn(Optional.of(link));
+        when(testSuiteService.existsById(SUITE_ID)).thenReturn(false);
+        when(schedulerClient.pause("sch-1")).thenReturn(paused);
+        when(mapper.toDto(paused, link)).thenReturn(pausedDto);
+
+        assertThatThrownBy(() -> service.update("sch-1", request())).isInstanceOf(EntityNotFoundException.class);
+        assertThatThrownBy(() -> service.resume("sch-1")).isInstanceOf(EntityNotFoundException.class);
+        assertThat(service.pause("sch-1")).isSameAs(pausedDto);
+        service.delete("sch-1");
+
+        verify(schedulerClient, never()).resume(any());
+        verify(schedulerClient, never()).update(any(), any());
+        verify(schedulerClient).delete("sch-1");
     }
 
     @Test
@@ -346,6 +371,7 @@ class TestSuiteScheduleServiceTest {
         final TestSuiteScheduleResponseDto pausedDto = new TestSuiteScheduleResponseDto();
         final TestSuiteScheduleResponseDto resumedDto = new TestSuiteScheduleResponseDto();
         when(repository.findById("sch-1")).thenReturn(Optional.of(link));
+        when(testSuiteService.existsById(SUITE_ID)).thenReturn(true);
         when(schedulerClient.pause("sch-1")).thenReturn(paused);
         when(schedulerClient.resume("sch-1")).thenReturn(resumed);
         when(mapper.toDto(paused, link)).thenReturn(pausedDto);

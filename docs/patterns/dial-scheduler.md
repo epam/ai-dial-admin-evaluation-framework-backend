@@ -39,7 +39,7 @@ answers **404 without calling the scheduler** when there is none, so EF only eve
 
 The scheduler's list response (`ScheduleListItem`) carries no `properties` (so no target URL) and no `metadata`,
 and cannot be filtered by either. Without a link, "the schedules of suite X" would need one detail call per
-schedule the caller owns. `test_suite_schedules(schedule_id PK, test_suite_id FK ON DELETE CASCADE, created_by,
+schedule the caller owns. `test_suite_schedules(schedule_id PK, test_suite_id (no FK), created_by,
 created_at, schedule_ref)` is the whole local state; cron, run configuration, state and history live only in the
 scheduler. See [database-schema](../database-schema.md).
 
@@ -121,8 +121,20 @@ Two different credentials are involved:
 
 ## Known limitations
 
-- Deleting a **suite** removes its link rows (FK cascade) but not the schedules in the scheduler, which keep firing
-  into a 404 until removed there. Cleaning them up on suite deletion is a follow-up.
+- Deleting a **suite** first tries to delete its schedules in the scheduler (`TestSuiteScheduleCleanupService`, before
+  the database transaction) and removes the link row of every schedule the scheduler confirmed deleted. It is **best
+  effort and never blocks the suite deletion**: a schedule can be removed only by its owner, and the scheduler answers
+  **`404` (not `403`) for a schedule the caller does not own**, the same as for an unknown id, so a `404` cannot be told
+  apart from "already gone" and is **not** treated as success here. Any scheduler error (404, 5xx, unreachable) is
+  logged at WARN (with the schedule id) and the **link row is kept**: `test_suite_schedules.test_suite_id` has no
+  foreign key, so the row outlives the suite and marks a schedule to clean up. Such an orphan
+  (`LEFT JOIN test_suites ... WHERE test_suites.id IS NULL`) keeps firing into a 404 until it is removed. A cleanup job
+  with a credential allowed to delete other users' schedules (a service account) is not implemented yet; for a row
+  whose schedule is truly gone it would get a 404 too and could then drop the row. Its owner can still pause or delete
+  an orphan through `/schedules/{id}`; edit and resume answer `404` because the suite is gone. The explicit
+  `DELETE /schedules/{id}` is different: it treats a scheduler `404` as already deleted and removes the link (so a
+  non-owner calling it removes only EF's link, never the schedule), and other scheduler errors fail the call and keep
+  the link.
 - Create is two steps (scheduler, then link). If saving the link fails EF deletes the schedule again; if that also
   fails, the schedule can fire without being manageable (logged at WARN).
 - Fires are matched to runs through the scheduler's recorded response; if the scheduler stops recording it (or changes
@@ -139,6 +151,7 @@ Two different credentials are involved:
 | Configuration (`dial.scheduler.*`, a blank callback URL rejects schedule create/edit with 400) | `configuration.properties.scheduler.SchedulerProperties` |
 | HTTP client, no retry, errors as `DialCoreClientException` | `client.scheduler.DialSchedulerClient` (+ `SchedulerClientConfiguration`, `dto/`) |
 | Orchestration, link handling, compensation | `service.domain.TestSuiteScheduleService` |
+| Delete a schedule or all of a suite's schedules (scheduler first, 404 tolerated); used by suite deletion | `service.domain.TestSuiteScheduleCleanupService` |
 | Scheduler request (URL with `scheduleRef`, payload, timezone) | `service.domain.ScheduleRequestBuilder`, `ScheduleCronMapper` |
 | Resolve a callback `scheduleRef` to a schedule id (own repository only) | `service.domain.ScheduleRefResolver` |
 | Scheduled run name (`<name> #<seq>`) | `service.domain.ScheduledRunNameFormatter` |
@@ -152,7 +165,7 @@ Two different credentials are involved:
 
 - `DialSchedulerClientTest` (`MockRestServiceServer`): URLs, bodies, credential headers, error mapping, no retry, fire
   detail (real recorded `{"body": ..., "status_code": 202}` shape).
-- `TestSuiteScheduleServiceTest`, `ScheduleRequestBuilderTest`, `ScheduleCronMapperTest`, `RunConfigValidatorTest`,
+- `TestSuiteScheduleServiceTest`, `TestSuiteScheduleCleanupServiceTest`, `ScheduleRequestBuilderTest`, `ScheduleCronMapperTest`, `RunConfigValidatorTest`,
   `TestSuiteScheduleMapperTest`, `TestSuiteScheduleControllerTest` (standalone MockMvc), `ScheduleRefResolverTest`,
   `ScheduledRunNameFormatterTest`, `ScheduleFireRunExtractorTest`, `ScheduleFireRunResolverTest` (only `success` fires
   fetched, cache, failure isolation, credential propagation, concurrency bound).

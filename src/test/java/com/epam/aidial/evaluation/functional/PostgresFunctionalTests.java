@@ -157,6 +157,8 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+// Boot 4.2 deprecates the TestRestTemplate harness and its auto-configuration; migrate together later.
+@SuppressWarnings("removal")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureTestRestTemplate
 @TestPropertySource(
@@ -466,7 +468,8 @@ public class PostgresFunctionalTests extends FunctionalTests {
             properties = {
                 "app.grafana.base-url=http://grafana:3000",
                 "otel.sdk.disabled=false",
-                "otel.traces.exporter=none",
+                // OTel 1.67+ returns a no-op tracer without a span processor; use a local exporter.
+                "otel.traces.exporter=console",
                 "otel.metrics.exporter=none",
                 "otel.logs.exporter=none"
             })

@@ -20,7 +20,9 @@ RUN adduser -u 1001 --disabled-password --gecos "" appuser && \
     mkdir -p /app/data && \
     chown -R appuser:appuser /app
 
-# Patch OS packages inherited from the base image (e.g. libssl3/libcrypto3 CVEs) before installing runtime deps
+# Upgrade every installed OS package, including the release 0.5 findings in libcrypto3, libssl3,
+# libx11, libxi, libxrender, libxtst, musl, musl-utils and zlib. Do not install unused libraries.
+# Build with --pull --no-cache to avoid reusing a stale base image or this upgrade layer.
 RUN apk --no-cache upgrade && \
     apk add --no-cache bash
 

@@ -2,7 +2,7 @@
 
 The Evaluation Framework exposes itself as an **MCP server** so an MCP-capable agent can drive it directly (discover deployments, build a suite, run it, read results) instead of hand-driving the REST API. This is the *inbound* MCP surface — distinct from [MCP Tool Invocation](mcp-tool-invocation.md), which is this application acting as an *outbound* MCP client against DIAL Core's MCP proxy for `MCP_TOOL` suites.
 
-Built on `spring-ai-starter-mcp-server-webmvc` (Spring AI 2.0.1) over the MCP Streamable HTTP protocol, sync server, tools capability only. Default `spring.ai.mcp.server.protocol=STATELESS` (one plain `application/json` JSON-RPC response per POST, no sessions, replica-agnostic); `STREAMABLE` (SSE responses, in-memory `Mcp-Session-Id` sessions) is a supported per-environment switch. Both are functionally tested. Configuration: [`docs/configuration.md` §2.6](../configuration.md#26-mcp-server-inbound).
+Built on `spring-ai-starter-mcp-server-webmvc` (Spring AI 2.0.3) over the MCP Streamable HTTP protocol, sync server, tools capability only. Default `spring.ai.mcp.server.protocol=STATELESS` (one plain `application/json` JSON-RPC response per POST, no sessions, replica-agnostic); `STREAMABLE` (SSE responses, in-memory `Mcp-Session-Id` sessions) is a supported per-environment switch. Both are functionally tested. Configuration: [`docs/configuration.md` §2.6](../configuration.md#26-mcp-server-inbound).
 
 ## The `mcp` layer, and why not `web.mcp`
 
@@ -80,4 +80,4 @@ Default `protocol=STATELESS`: no `Mcp-Session-Id`, every POST is independent, GE
 
 ## Version lock-step rule
 
-`gradle.properties`' `mcp_sdk_version` (currently `2.0.0`) must equal the MCP SDK version managed by the Spring AI BOM (`org.springframework.ai:spring-ai-bom`, currently `2.0.1`) in use, interpolated by both root `build.gradle` and `evaluation-runner-core/build.gradle`. Bumping either the Spring AI BOM or the MCP SDK pin without checking the other risks two copies of the protocol core drifting apart on the classpath; re-run `./gradlew dependencies --configuration runtimeClasspath` and confirm no upgrade arrow on `io.modelcontextprotocol.sdk:mcp-core` after any bump.
+`gradle.properties`' `mcp_sdk_version` (currently `2.1.0`) must equal the MCP SDK version required by the Spring AI modules (`org.springframework.ai:spring-ai-bom`, currently `2.0.3`) in use, interpolated by both root `build.gradle` and `evaluation-runner-core/build.gradle`. Bumping either the Spring AI BOM or the MCP SDK pin without checking the other risks two copies of the protocol core drifting apart on the classpath; re-run `./gradlew dependencies --configuration runtimeClasspath` and confirm no upgrade arrow on `io.modelcontextprotocol.sdk:mcp-core` after any bump.

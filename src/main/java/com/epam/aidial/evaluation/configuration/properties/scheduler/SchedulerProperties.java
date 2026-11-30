@@ -1,7 +1,6 @@
 package com.epam.aidial.evaluation.configuration.properties.scheduler;
 
 import com.epam.aidial.evaluation.runner.config.logging.LogExecution;
-import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Getter;
@@ -20,8 +19,6 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties(prefix = "dial.scheduler")
 public class SchedulerProperties {
 
-    private boolean enabled;
-
     @NotBlank
     private String appId;
 
@@ -32,9 +29,4 @@ public class SchedulerProperties {
 
     @Min(1)
     private int timeoutSeconds;
-
-    @AssertTrue(message = "dial.scheduler.callback-base-url must be set when dial.scheduler.enabled=true")
-    public boolean isCallbackBaseUrlPresentWhenEnabled() {
-        return !enabled || (callbackBaseUrl != null && !callbackBaseUrl.isBlank());
-    }
 }

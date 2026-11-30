@@ -24,7 +24,6 @@ import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -42,7 +41,6 @@ import org.springframework.stereotype.Service;
 @Service
 @LogExecution
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "dial.scheduler.enabled", havingValue = "true")
 public class TestSuiteScheduleService {
 
     private final DialSchedulerClient schedulerClient;

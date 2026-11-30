@@ -30,40 +30,6 @@ class SchedulerPropertiesTest {
     }
 
     @Test
-    @DisplayName("shouldRejectBlankCallbackUrlWhenEnabled")
-    void shouldRejectBlankCallbackUrlWhenEnabled() {
-        final SchedulerProperties properties = validProperties();
-        properties.setEnabled(true);
-        properties.setCallbackBaseUrl(" ");
-
-        final Set<ConstraintViolation<SchedulerProperties>> violations = validator.validate(properties);
-
-        assertThat(violations)
-                .extracting(ConstraintViolation::getMessage)
-                .containsExactly("dial.scheduler.callback-base-url must be set when dial.scheduler.enabled=true");
-    }
-
-    @Test
-    @DisplayName("shouldAcceptBlankCallbackUrlWhenDisabled")
-    void shouldAcceptBlankCallbackUrlWhenDisabled() {
-        final SchedulerProperties properties = validProperties();
-        properties.setEnabled(false);
-        properties.setCallbackBaseUrl("");
-
-        assertThat(validator.validate(properties)).isEmpty();
-    }
-
-    @Test
-    @DisplayName("shouldAcceptConfiguredCallbackUrlWhenEnabled")
-    void shouldAcceptConfiguredCallbackUrlWhenEnabled() {
-        final SchedulerProperties properties = validProperties();
-        properties.setEnabled(true);
-        properties.setCallbackBaseUrl("http://ef-backend:8080");
-
-        assertThat(validator.validate(properties)).isEmpty();
-    }
-
-    @Test
     @DisplayName("shouldRejectNonPositiveTimeoutAndBlankIds")
     void shouldRejectNonPositiveTimeoutAndBlankIds() {
         final SchedulerProperties properties = validProperties();

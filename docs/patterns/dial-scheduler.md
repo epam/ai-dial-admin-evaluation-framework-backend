@@ -1,6 +1,6 @@
 # DIAL scheduler (scheduled suite runs)
 
-Feature-flagged (`dial.scheduler.enabled`, default `false`) cron scheduling of test suite runs, delegated to the
+Always-on cron scheduling (hide it in the frontend, or do not call the API, when unused) of test suite runs, delegated to the
 DIAL Core **scheduler application** instead of an EF-side scheduler. EF is a thin manager: it creates and edits
 schedules in the scheduler, keeps a small link table so it can list a suite's schedules, and otherwise stays out of
 the way. The scheduler fires `POST /api/v1/test-suites/{id}/runs` on this backend, which is the unchanged run endpoint.
@@ -136,7 +136,7 @@ Two different credentials are involved:
 
 | Concern | Class |
 |---------|-------|
-| Configuration (`dial.scheduler.*`, fail-fast when enabled without a callback URL) | `configuration.properties.scheduler.SchedulerProperties` |
+| Configuration (`dial.scheduler.*`, a blank callback URL rejects schedule create/edit with 400) | `configuration.properties.scheduler.SchedulerProperties` |
 | HTTP client, no retry, errors as `DialCoreClientException` | `client.scheduler.DialSchedulerClient` (+ `SchedulerClientConfiguration`, `dto/`) |
 | Orchestration, link handling, compensation | `service.domain.TestSuiteScheduleService` |
 | Scheduler request (URL with `scheduleRef`, payload, timezone) | `service.domain.ScheduleRequestBuilder`, `ScheduleCronMapper` |
@@ -146,7 +146,7 @@ Two different credentials are involved:
 | Shared run-config rules | `service.domain.RunConfigValidator` (also used by `TestSuiteRunService.createRun`) |
 | Scheduler response to REST DTO | `service.domain.mapper.TestSuiteScheduleMapper` |
 | Link persistence | `data.db.repository.TestSuiteScheduleRepository` / `PostgresTestSuiteScheduleRepository` |
-| REST | `web.controller.TestSuiteScheduleController` (absent when the flag is off) |
+| REST | `web.controller.TestSuiteScheduleController`  |
 
 ## Testing
 
@@ -160,7 +160,6 @@ Two different credentials are involved:
   database against `SchedulerTestServer`, an in-memory fake scheduler in `functional.support` that records every
   request with its credential headers, can inject failures, and returns a fire's recorded `result` on the detail
   endpoint only (like the real scheduler). The tests POST the stored callback URL to EF as the scheduler would, so
-  tagging, scheduled naming and fire-history linking run end to end; `SchedulerDisabledTests` covers the flag-off default;
+  tagging, scheduled naming and fire-history linking run end to end;
   `TestSuiteScheduleRepositoryTests` covers the link table.
-- `OpenApiExamplesTests` runs with `dial.scheduler.enabled=true`: the schedule endpoints and their example files
-  only exist in `/v3/api-docs` when the flag is on, and "every example file is injected" would otherwise fail.
+- `OpenApiExamplesTests` sets `dial.scheduler.callback-base-url` so the schedule endpoints are fully configured.

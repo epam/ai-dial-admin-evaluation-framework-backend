@@ -51,7 +51,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * End-to-end tests of suite schedules against a fake DIAL Core scheduler ({@link SchedulerTestServer}) and the real
- * database. Runs in a context where {@code dial.scheduler.enabled=true} and the DIAL Core base URL points at the fake.
+ * database. Runs in a context where a callback base URL is configured and the DIAL Core base URL points at the fake.
  */
 @DisplayName("Test Suite Schedule Functional Tests")
 public abstract class TestSuiteScheduleFunctionalTests extends BaseFunctionalTest {

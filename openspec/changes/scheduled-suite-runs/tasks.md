@@ -1,9 +1,9 @@
 ## 1. Configuration and scheduler API discovery
 
 - [x] 1.1 Read `scheduler-openapi.json` and record in design.md whether `DELETE /schedules/{id}` and cron timezone exist and the exact response field names (done: findings recorded in design.md Context and decisions; delete and timezone exist, list items omit properties)
-- [x] 1.2 Add `SchedulerProperties` (`@ConfigurationProperties("dial.scheduler")`, `@Validated`, no field-initializer defaults; `@NotBlank callbackBaseUrl` when enabled) in the scanned properties package (done: binds and fails fast on blank callback URL)
-- [x] 1.3 Add `dial.scheduler.*` defaults to `application.yml` (`enabled=false`, `app-id=${SCHEDULER_APP_ID:public/dial_scheduler__1.0.0}`, `callback-base-url=${SCHEDULER_CALLBACK_BASE_URL:}`, `service-id=${SCHEDULER_SERVICE_ID:dial-native}`, `timeout-seconds=120`) and rows in `docs/configuration.md` with all six columns (done: configuration-docs spec satisfied)
-- [x] 1.4 Unit test `SchedulerProperties` validation (enabled + blank callback URL fails; disabled passes)
+- [x] 1.2 Add `SchedulerProperties` (`@ConfigurationProperties("dial.scheduler")`, `@Validated`, no field-initializer defaults; `callbackBaseUrl` may be blank at startup) in the scanned properties package
+- [x] 1.3 Add `dial.scheduler.*` defaults to `application.yml` (`app-id=${SCHEDULER_APP_ID:public/dial_scheduler__1.0.0}`, `callback-base-url=${SCHEDULER_CALLBACK_BASE_URL:}`, `service-id=${SCHEDULER_SERVICE_ID:dial-native}`, `timeout-seconds=120`) and rows in `docs/configuration.md` with all six columns (done: configuration-docs spec satisfied)
+- [x] 1.4 Unit test `SchedulerProperties` validation (blank ids and non-positive timeout rejected); blank callback URL is rejected at request time by `ScheduleRequestBuilder` (400)
 
 ## 2. Mapping table and repository
 
@@ -15,7 +15,7 @@
 ## 3. Scheduler client
 
 - [x] 3.1 Add scheduler DTOs in `client/scheduler/dto` per `scheduler-openapi.json` (schedule request with `timezone`/`description`/`trigger.cron.fields`/`properties`, schedule response, run list item, page wrapper; snake_case via `@JsonProperty`, unknown fields ignored)
-- [x] 3.2 Add `SchedulerClientConfiguration` with `dialSchedulerRestClient` reusing `DialCoreClientConfiguration.callerCredentialInterceptor()` and `tracingInterceptor(...)`, `@ConditionalOnProperty(dial.scheduler.enabled)`
+- [x] 3.2 Add `SchedulerClientConfiguration` with `dialSchedulerRestClient` reusing `DialCoreClientConfiguration.callerCredentialInterceptor()` and `tracingInterceptor(...)`
 - [x] 3.3 Implement `DialSchedulerClient` (`@Service @LogExecution`): create, get, update, pause, resume, delete, listRuns; URIs via `UriComponentsBuilder` with `appId` kept as a path; no retry; map `RestClientResponseException` to `DialCoreClientException` with exception as last log arg
 - [x] 3.4 Unit test `DialSchedulerClientTest` with `MockRestServiceServer`: URLs (incl. `/` in app id and trailing slash), bodies, caller credential header, 404/503 mapping, exactly one request on 503
 - [x] 3.5 Run `./gradlew :test --tests "*DialSchedulerClientTest"`, `checkstyleMain`, `checkstyleTest`, `spotlessApply` (done: all pass)
@@ -25,20 +25,20 @@
 - [x] 4.1 Extract run-config validation from `TestSuiteRunService.createRun` into an injectable `RunConfigValidator` (only if not already reusable) and call it from both services; adjust existing unit tests
 - [x] 4.2 Add `ScheduleCronMapper` and `ScheduleRequestBuilder` (`service.domain`, injectable) building scheduler bodies with `ObjectNode`/ObjectMapper (no string concatenation); validate timezone with `ZoneId.of`
 - [x] 4.3 Add service DTOs (`TestSuiteScheduleRequestDto`, `TestSuiteScheduleResponseDto`, `ScheduleCronDto`, `ScheduleRunDto`) with `@Schema` examples and a MapStruct `TestSuiteScheduleMapper` (epoch-ms timestamps, `paused` from `next_run_time`)
-- [x] 4.4 Implement `TestSuiteScheduleService` (`@LogExecution`, `@ConditionalOnProperty`, no DB transaction around HTTP calls) with the flows in design Decision 6, inject `Clock`, use `TestSuiteService` for suite existence and `AuthorResolver` for `created_by`
+- [x] 4.4 Implement `TestSuiteScheduleService` (`@LogExecution`, no DB transaction around HTTP calls) with the flows in design Decision 6, inject `Clock`, use `TestSuiteService` for suite existence and `AuthorResolver` for `created_by`
 - [x] 4.5 Unit tests: builder payload and URL, cron/timezone validation, 404 unknown suite and unmapped id (scheduler not called), 400 invalid runConfig, list skips scheduler 404, delete tolerates scheduler 404, create compensates when insert fails; run `./gradlew :test --tests "*TestSuiteScheduleServiceTest" --tests "*ScheduleRequestBuilderTest"`
 
 ## 5. Controller and OpenAPI
 
-- [x] 5.1 Implement `TestSuiteScheduleController` (`@RestController @LogExecution @Validated`, `@ConditionalOnProperty`, OpenAPI `@Operation`/`@ApiResponse`, status codes 201/200/204/400/404, `PaginationParamResolver` for the list)
+- [x] 5.1 Implement `TestSuiteScheduleController` (`@RestController @LogExecution @Validated`, OpenAPI `@Operation`/`@ApiResponse`, status codes 201/200/204/400/404, `PaginationParamResolver` for the list)
 - [x] 5.2 Add an `OpenApiQueryParamCustomizer` registry entry for the schedule list (`page`/`size` only) and OpenAPI example JSON files under `src/main/resources/openapi/examples/` named by registered path (minimal + full for create), plus a test asserting examples appear in `/v3/api-docs`
-- [x] 5.3 Controller slice tests for validation errors and disabled-feature 404
+- [x] 5.3 Controller slice tests for validation errors
 
 ## 6. Functional tests and wiring
 
 - [x] 6.1 Add abstract `TestSuiteScheduleFunctionalTests extends BaseFunctionalTest` with a stubbed scheduler (follow the existing DIAL Core stub approach) and register `@Nested class TestSuiteScheduleTests` in `PostgresFunctionalTests`; use `MetaTestDataHelper` for fixtures and the repository for state assertions
-- [x] 6.2 Cover create→list→get→edit→pause→resume→delete, unmapped id 404, suite-delete cascade and caller-credential forwarding; run `./gradlew :test --tests "com.epam.aidial.evaluation.functional.PostgresFunctionalTests\$TestSuiteScheduleTests"` (done: context boots with the flag on and all pass)
-- [x] 6.3 Confirm the app context still boots with the flag off (existing functional suite)
+- [x] 6.2 Cover create→list→get→edit→pause→resume→delete, unmapped id 404, suite-delete cascade and caller-credential forwarding; run `./gradlew :test --tests "com.epam.aidial.evaluation.functional.PostgresFunctionalTests\$TestSuiteScheduleTests"` (done: all pass)
+- [x] 6.3 Confirm the app context boots without a callback URL configured (existing functional suite)
 
 ## 7. Documentation and specs
 

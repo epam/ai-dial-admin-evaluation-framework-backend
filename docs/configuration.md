@@ -428,11 +428,10 @@ Scheduled test suite runs are delegated to the DIAL Core scheduler application. 
 
 | Property | Environment Variable | Default | Required | Applied when | Description |
 |---|---|---|---|---|---|
-| `dial.scheduler.enabled` | `DIAL_SCHEDULER_ENABLED` | `false` | No | - | Enables the schedule endpoints and the scheduler client. When `false`, no schedule endpoint is registered. |
-| `dial.scheduler.app-id` | `SCHEDULER_APP_ID` | `public/dial_scheduler__1.0.0` | No | `dial.scheduler.enabled=true` | DIAL application id of the scheduler. Used in `{DIAL_URL}/v1/deployments/applications/{app-id}/route/v1/schedules/`. The `/` in the id is kept as a path separator. |
-| `dial.scheduler.callback-base-url` | `SCHEDULER_CALLBACK_BASE_URL` | - | Conditional | `dial.scheduler.enabled=true` | Base URL, reachable from the scheduler, of this backend (for example `http://dial-admin-evaluation-backend.dial-admin.svc.cluster.local:80`). The scheduler calls `{base}/api/v1/test-suites/{suiteId}/runs`. Startup fails when blank and the feature is enabled. |
-| `dial.scheduler.service-id` | `SCHEDULER_SERVICE_ID` | `dial-native` | No | `dial.scheduler.enabled=true` | Scheduler `service_id` that selects the credential the scheduler uses when calling EF. |
-| `dial.scheduler.timeout-seconds` | `SCHEDULER_TIMEOUT_SECONDS` | `120` | No | `dial.scheduler.enabled=true` | Timeout, in seconds, the scheduler applies to each run-trigger call. Minimum `1`. |
+| `dial.scheduler.app-id` | `SCHEDULER_APP_ID` | `public/dial_scheduler__1.0.0` | No | - | DIAL application id of the scheduler. Used in `{DIAL_URL}/v1/deployments/applications/{app-id}/route/v1/schedules/`. The `/` in the id is kept as a path separator. |
+| `dial.scheduler.callback-base-url` | `SCHEDULER_CALLBACK_BASE_URL` | - | Conditional | schedule create/edit | Base URL, reachable from the scheduler, of this backend (for example `http://dial-admin-evaluation-backend.dial-admin.svc.cluster.local:80`). The scheduler calls `{base}/api/v1/test-suites/{suiteId}/runs`. Creating or editing a schedule is rejected with HTTP 400 while it is blank. |
+| `dial.scheduler.service-id` | `SCHEDULER_SERVICE_ID` | `dial-native` | No | - | Scheduler `service_id` that selects the credential the scheduler uses when calling EF. |
+| `dial.scheduler.timeout-seconds` | `SCHEDULER_TIMEOUT_SECONDS` | `120` | No | - | Timeout, in seconds, the scheduler applies to each run-trigger call. Minimum `1`. |
 
 ### 5.8 DIAL Application Route Registration
 

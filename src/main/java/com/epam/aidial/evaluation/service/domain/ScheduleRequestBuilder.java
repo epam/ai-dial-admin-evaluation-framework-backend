@@ -40,7 +40,8 @@ public class ScheduleRequestBuilder {
      *
      * @param scheduleRef the EF-generated reference put in the callback URL, resolved back to the schedule when the
      *     scheduler fires so the run can be tagged
-     * @throws ValidationException for an empty or blank cron, or a timezone that is not an IANA zone id
+     * @throws ValidationException for an empty or blank cron, a timezone that is not an IANA zone id, or when
+     *     {@code dial.scheduler.callback-base-url} is not configured
      */
     public SchedulerScheduleRequest build(UUID suiteId, TestSuiteScheduleRequestDto request, String scheduleRef) {
         final String timezone = resolveTimezone(request.getTimezone());
@@ -67,6 +68,9 @@ public class ScheduleRequestBuilder {
 
     /** The URL the scheduler calls to start a run of the suite, carrying the schedule's reference as a query parameter. */
     public String runUrl(UUID suiteId, String scheduleRef) {
+        if (StringUtils.isBlank(properties.getCallbackBaseUrl())) {
+            throw new ValidationException("Scheduling is not configured: dial.scheduler.callback-base-url is not set");
+        }
         return UriComponentsBuilder.fromUriString(properties.getCallbackBaseUrl())
                 .pathSegment("api", "v1", "test-suites", suiteId.toString(), "runs")
                 .queryParam(ScheduleConstants.SCHEDULE_REF_PARAM, scheduleRef)

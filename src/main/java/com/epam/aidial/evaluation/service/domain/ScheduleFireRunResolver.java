@@ -23,7 +23,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
@@ -41,7 +40,6 @@ import org.springframework.stereotype.Component;
 @Slf4j
 @Component
 @LogExecution
-@ConditionalOnProperty(name = "dial.scheduler.enabled", havingValue = "true")
 public class ScheduleFireRunResolver {
 
     private final DialSchedulerClient schedulerClient;

@@ -28,8 +28,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.boot.context.annotation.UserConfigurations;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
@@ -254,21 +252,5 @@ class TestSuiteScheduleControllerTest {
                 .andExpect(jsonPath("$.content[0].status").value("success"));
 
         verify(service).listRuns("sch-1", 0, 20);
-    }
-
-    @Test
-    @DisplayName("the controller is only registered when dial.scheduler.enabled=true")
-    void controllerIsRegisteredOnlyWhenSchedulingIsEnabled() {
-        final ApplicationContextRunner runner = new ApplicationContextRunner()
-                .withInitializer(context -> context.getBeanFactory()
-                        .registerSingleton("scheduleService", mock(TestSuiteScheduleService.class)))
-                .withBean(PaginationParamResolver.class, () -> mock(PaginationParamResolver.class))
-                .withConfiguration(UserConfigurations.of(TestSuiteScheduleController.class));
-
-        runner.run(context -> assertThat(context).doesNotHaveBean(TestSuiteScheduleController.class));
-        runner.withPropertyValues("dial.scheduler.enabled=false")
-                .run(context -> assertThat(context).doesNotHaveBean(TestSuiteScheduleController.class));
-        runner.withPropertyValues("dial.scheduler.enabled=true")
-                .run(context -> assertThat(context).hasSingleBean(TestSuiteScheduleController.class));
     }
 }

@@ -1,16 +1,12 @@
 ## ADDED Requirements
 
-### Requirement: Scheduling feature toggle and configuration
-The system SHALL expose schedule endpoints and the scheduler client only when `dial.scheduler.enabled=true`. When enabled, `dial.scheduler.callback-base-url` MUST be a non-blank value, otherwise the application SHALL fail to start. Defaults SHALL be defined in `application.yml`: `app-id=public/dial_scheduler__1.0.0` (env `SCHEDULER_APP_ID`), `service-id=dial-native` (env `SCHEDULER_SERVICE_ID`), `timeout-seconds=120`.
+### Requirement: Scheduling configuration
+The system SHALL always expose schedule endpoints and the scheduler client. `dial.scheduler.callback-base-url` MAY be blank at startup, but creating or editing a schedule while it is blank SHALL be rejected with HTTP 400. Defaults SHALL be defined in `application.yml`: `app-id=public/dial_scheduler__1.0.0` (env `SCHEDULER_APP_ID`), `service-id=dial-native` (env `SCHEDULER_SERVICE_ID`), `timeout-seconds=120`.
 Status: **Implemented**
 
-#### Scenario: Feature disabled by default
-- **WHEN** the application starts without `dial.scheduler.enabled`
-- **THEN** no schedule endpoint is registered and requests to `/api/v1/schedules/**` return 404
-
 #### Scenario: Missing callback URL
-- **WHEN** `dial.scheduler.enabled=true` and `callback-base-url` is blank
-- **THEN** application startup fails with a configuration validation error
+- **WHEN** `callback-base-url` is blank and a schedule is created or edited
+- **THEN** the request is rejected with HTTP 400
 
 ### Requirement: Suite-to-schedule mapping
 The system SHALL persist, in the meta table `test_suite_schedules`, one row per schedule created through EF with `schedule_id` (primary key), `test_suite_id` (foreign key to `test_suites` with `ON DELETE CASCADE`), `created_by` and `created_at` (epoch milliseconds). Cron, run configuration, state and history SHALL NOT be stored locally. Every schedule operation by id SHALL require a mapping row and SHALL respond 404 for an id without one.

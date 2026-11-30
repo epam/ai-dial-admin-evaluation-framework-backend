@@ -12,7 +12,6 @@ import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -34,7 +33,6 @@ import org.springframework.web.util.UriBuilder;
 @Service
 @LogExecution
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "dial.scheduler.enabled", havingValue = "true")
 public class DialSchedulerClient {
 
     private static final String SCHEDULES_SEGMENT = "schedules";

@@ -14,7 +14,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -31,14 +30,12 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Manages cron schedules that run a test suite, delegated to the DIAL Core scheduler application. Registered only
- * when {@code dial.scheduler.enabled=true}; otherwise none of these routes exist.
+ * Manages cron schedules that run a test suite, delegated to the DIAL Core scheduler application.
  */
 @RestController
 @LogExecution
 @Validated
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "dial.scheduler.enabled", havingValue = "true")
 @Tag(
         name = "Test Suite Schedules",
         description = "Cron schedules that run a test suite, backed by the DIAL Core scheduler application")

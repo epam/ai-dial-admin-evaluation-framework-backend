@@ -41,6 +41,16 @@ class ScheduleRequestBuilderTest {
     }
 
     @Test
+    @DisplayName("shouldRejectRequestWhenCallbackBaseUrlIsNotConfigured")
+    void shouldRejectRequestWhenCallbackBaseUrlIsNotConfigured() {
+        properties.setCallbackBaseUrl(" ");
+
+        assertThatThrownBy(() -> builder.build(SUITE_ID, requestDto("Europe/Berlin"), "ref-1"))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("dial.scheduler.callback-base-url");
+    }
+
+    @Test
     @DisplayName("shouldBuildRestPostRequestToTheSuiteRunUrlWithRunConfigPayload")
     void shouldBuildRestPostRequest() {
         final SchedulerScheduleRequest request = builder.build(SUITE_ID, requestDto("Europe/Berlin"), "ref-1");

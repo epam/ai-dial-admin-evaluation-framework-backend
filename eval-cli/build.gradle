@@ -101,6 +101,9 @@ dependencies {
     annotationProcessor "org.projectlombok:lombok:1.18.48"
 
     constraints {
+        implementation ("commons-codec:commons-codec:${commons_codec_version}") {
+            because("CVE-2026-124077: improper neutralization of NUL characters")
+        }
         checkstyle ('org.apache.commons:commons-lang3:3.21.0') {
             because("CVE-2025-48924: uncontrolled recursion in ClassUtils.getClass on long inputs")
         }

@@ -14,7 +14,7 @@ Status: **Implemented**
 
 
 ### Requirement: Scheduling configuration
-The system SHALL always expose schedule endpoints and the scheduler client. `dial.scheduler.callback-base-url` MAY be blank at startup, but creating or editing a schedule while it is blank SHALL be rejected with HTTP 400. Defaults SHALL be defined in `application.yml`: `app-id=public/dial_scheduler__1.0.0` (env `SCHEDULER_APP_ID`), `service-id=dial-native` (env `SCHEDULER_SERVICE_ID`), `timeout-seconds=120`.
+The system SHALL always expose schedule endpoints and the scheduler client. `dial.scheduler.callback-base-url` MAY be blank at startup, but creating or editing a schedule while it is blank SHALL be rejected with HTTP 400. Defaults SHALL be defined in `application.yml`: `app-id=public/dial_scheduler__1.0.0` (env `SCHEDULER_APP_ID`), `service-id=dial-native` (env `SCHEDULER_SERVICE_ID`), `timeout-seconds=120` (env `SCHEDULER_TIMEOUT_SECONDS`); `callback-base-url` is set through `SCHEDULER_CALLBACK_BASE_URL` and has no default.
 Status: **Implemented**
 
 #### Scenario: Missing callback URL
@@ -196,4 +196,5 @@ Status: **Implemented**
 - `web.controller.TestSuiteScheduleController`
 - Tagging: `data.db` `test_suite_schedules.schedule_ref` and `test_suite_runs.schedule_id` (migration `V1.40__AddScheduleTagging.sql`), `service.domain.ScheduleRefResolver`, `ScheduledRunNameFormatter`, `TestSuiteRunService.createRun(suiteId, runConfig, scheduleRef)`, `ScheduleConstants.SCHEDULE_REF_PARAM`
 - Fire history: `DialSchedulerClient.getRun`, `client.scheduler.dto.SchedulerRunResponse`, `service.domain.ScheduleFireRunExtractor`, `ScheduleFireRunResolver`, `TestSuiteRunRepository.findStatusesByIds`
+- Suite deletion: `service.domain.TestSuiteScheduleCleanupService` (`deleteSchedule`, `deleteAllForSuite`), called from `TestSuiteService.delete`; the schedule service delegates its delete to it; no foreign key on `test_suite_schedules.test_suite_id` (`V1.39`)
 - See design.md and `docs/patterns/dial-scheduler.md`.

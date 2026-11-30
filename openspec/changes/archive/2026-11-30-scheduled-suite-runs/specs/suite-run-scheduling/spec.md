@@ -1,7 +1,7 @@
-## ADDED Requirements
+## MODIFIED Requirements
 
 ### Requirement: Scheduling configuration
-The system SHALL always expose schedule endpoints and the scheduler client. `dial.scheduler.callback-base-url` MAY be blank at startup, but creating or editing a schedule while it is blank SHALL be rejected with HTTP 400. Defaults SHALL be defined in `application.yml`: `app-id=public/dial_scheduler__1.0.0` (env `SCHEDULER_APP_ID`), `service-id=dial-native` (env `SCHEDULER_SERVICE_ID`), `timeout-seconds=120`.
+The system SHALL always expose schedule endpoints and the scheduler client. `dial.scheduler.callback-base-url` MAY be blank at startup, but creating or editing a schedule while it is blank SHALL be rejected with HTTP 400. Defaults SHALL be defined in `application.yml`: `app-id=public/dial_scheduler__1.0.0` (env `SCHEDULER_APP_ID`), `service-id=dial-native` (env `SCHEDULER_SERVICE_ID`), `timeout-seconds=120` (env `SCHEDULER_TIMEOUT_SECONDS`); `callback-base-url` is set through `SCHEDULER_CALLBACK_BASE_URL` and has no default.
 Status: **Implemented**
 
 #### Scenario: Missing callback URL
@@ -9,16 +9,24 @@ Status: **Implemented**
 - **THEN** the request is rejected with HTTP 400
 
 ### Requirement: Suite-to-schedule mapping
-The system SHALL persist, in the meta table `test_suite_schedules`, one row per schedule created through EF with `schedule_id` (primary key), `test_suite_id` (foreign key to `test_suites` with `ON DELETE CASCADE`), `created_by` and `created_at` (epoch milliseconds). Cron, run configuration, state and history SHALL NOT be stored locally. Every schedule operation by id SHALL require a mapping row and SHALL respond 404 for an id without one.
+The system SHALL persist, in the meta table `test_suite_schedules`, one row per schedule created through EF with `schedule_id` (primary key), `test_suite_id` (no foreign key, so a row can outlive its suite), `created_by` and `created_at` (epoch milliseconds). Cron, run configuration, state and history SHALL NOT be stored locally. Every schedule operation by id SHALL require a mapping row and SHALL respond 404 for an id without one.
 Status: **Implemented**
 
 #### Scenario: Unmapped schedule id
 - **WHEN** a caller requests `GET /api/v1/schedules/{id}` for an id that exists in the scheduler but has no mapping row
 - **THEN** the response is 404 and the scheduler is not called
 
-#### Scenario: Suite deletion removes the mapping
-- **WHEN** a test suite is deleted
-- **THEN** its mapping rows are deleted by the foreign-key cascade
+#### Scenario: Suite deletion removes the schedules and their mapping rows
+- **WHEN** a test suite with mapped schedules is deleted
+- **THEN** each of its schedules is deleted in the scheduler before the suite is removed, and the mapping row of every schedule the scheduler confirmed deleted is deleted
+
+#### Scenario: Scheduler failure does not block suite deletion and keeps the mapping row
+- **WHEN** a test suite is deleted and the scheduler fails to delete one of its schedules, including with 404 (the scheduler answers 404 for a schedule the caller does not own as well as for an unknown id, so 404 is not treated as already deleted)
+- **THEN** a warning naming the schedule and suite is logged, the remaining schedules are still processed, the suite is deleted, and the mapping row of the schedule that could not be deleted is kept so the schedule can be cleaned up later
+
+#### Scenario: Schedule of a deleted suite
+- **WHEN** a mapping row refers to a suite that no longer exists
+- **THEN** edit and resume answer 404, while get, pause and delete still work for the schedule's owner
 
 ### Requirement: Create a suite schedule
 `POST /api/v1/test-suites/{suiteId}/schedules` SHALL create a schedule in the DIAL Core scheduler app by calling `POST {core}/v1/deployments/applications/{appId}/route/v1/schedules/` with: `display_name` from the request name, `description` if given, `service_id` from configuration, `timezone` from the request (default `UTC`), `trigger.cron.fields` from the request cron, and `properties` = `{target_type: "rest", method: "POST", url: "{callbackBaseUrl}/api/v1/test-suites/{suiteId}/runs?scheduleRef=<ref>", payload: {runConfig: <request runConfig>}, timeout: <timeout-seconds>}`. The call SHALL carry the caller's credential. `<ref>` is an EF-generated UUID stored with the schedule's link row (see *Runs are tagged with the schedule that started them*). After the scheduler accepts it, the system SHALL insert the mapping row and return 201 with the schedule (id, name, suite id, cron, timezone, runConfig, paused, next run time and created/updated timestamps as epoch milliseconds).
@@ -77,7 +85,7 @@ Status: **Implemented**
 - **THEN** the scheduler receives a PUT with the new trigger and the unchanged target URL, and the mapping row is unchanged
 
 ### Requirement: Pause, resume and delete
-The system SHALL provide `POST /api/v1/schedules/{scheduleId}/pause` and `/resume`, calling the matching scheduler endpoints and returning the updated schedule. `DELETE /api/v1/schedules/{scheduleId}` SHALL delete the schedule in the scheduler (a scheduler 404 SHALL be tolerated) and then delete the mapping row. Already-started runs SHALL NOT be affected.
+The system SHALL provide `POST /api/v1/schedules/{scheduleId}/pause` and `/resume`, calling the matching scheduler endpoints and returning the updated schedule. `DELETE /api/v1/schedules/{scheduleId}` SHALL delete the schedule in the scheduler and then delete the mapping row; any scheduler error, including 404 (the scheduler answers 404 both for an unknown schedule and for one the caller does not own), SHALL fail the call and keep the mapping row. Already-started runs SHALL NOT be affected.
 Status: **Implemented**
 
 #### Scenario: Pause
@@ -88,9 +96,9 @@ Status: **Implemented**
 - **WHEN** the caller deletes a mapped schedule
 - **THEN** the scheduler delete endpoint is called, the mapping row is removed, and previously created test suite runs remain unchanged
 
-#### Scenario: Delete when scheduler already lost it
+#### Scenario: Delete when the scheduler answers 404
 - **WHEN** the scheduler answers 404 on delete
-- **THEN** the mapping row is still removed and the response is 204
+- **THEN** the response is 502 and the mapping row is kept
 
 ### Requirement: Schedule fire history
 `GET /api/v1/schedules/{scheduleId}/runs` SHALL proxy the scheduler's run history for a mapped schedule, returning each fire's id, status (`success`, `error`, `in_progress`, `missed`) and start and end time (epoch milliseconds), passing through the page parameters.
@@ -168,11 +176,12 @@ Status: **Implemented**
 - **WHEN** a page holds fires with statuses `success`, `error`, `missed` and `in_progress`
 - **THEN** the scheduler's fire detail is requested only for the `success` fire
 
-### Implementation notes
+## Implementation notes
 - `client.scheduler.DialSchedulerClient`; `configuration.properties.scheduler.SchedulerProperties`
 - `data.db` `TestSuiteSchedule` model, `TestSuiteScheduleRecordMapper`, `TestSuiteScheduleRepository`; migration `V1.39__CreateTestSuiteSchedulesTable.sql`
 - `service.domain.TestSuiteScheduleService`, `ScheduleRequestBuilder`, `ScheduleCronMapper`
 - `web.controller.TestSuiteScheduleController`
 - Tagging: `data.db` `test_suite_schedules.schedule_ref` and `test_suite_runs.schedule_id` (migration `V1.40__AddScheduleTagging.sql`), `service.domain.ScheduleRefResolver`, `ScheduledRunNameFormatter`, `TestSuiteRunService.createRun(suiteId, runConfig, scheduleRef)`, `ScheduleConstants.SCHEDULE_REF_PARAM`
 - Fire history: `DialSchedulerClient.getRun`, `client.scheduler.dto.SchedulerRunResponse`, `service.domain.ScheduleFireRunExtractor`, `ScheduleFireRunResolver`, `TestSuiteRunRepository.findStatusesByIds`
+- Suite deletion: `service.domain.TestSuiteScheduleCleanupService` (`deleteSchedule`, `deleteAllForSuite`), called from `TestSuiteService.delete`; the schedule service delegates its delete to it; no foreign key on `test_suite_schedules.test_suite_id` (`V1.39`)
 - See design.md and `docs/patterns/dial-scheduler.md`.

@@ -258,8 +258,9 @@ public class TestSuiteService {
     public TestSuiteDeleteResponseDto delete(UUID id) {
         log.info("Deleting TestSuite with id: {}", id);
 
-        // Best-effort removal of the suite's schedules from the scheduler BEFORE the transaction (the FK cascade erases
-        // the link rows and with them the schedule ids). Failures are logged and never block the suite deletion.
+        // Best-effort removal of the suite's schedules from the scheduler BEFORE the transaction, so that a failed
+        // scheduler delete keeps the link row (there is no FK cascade). Failures are logged and never block the suite
+        // deletion.
         scheduleCleanupService.deleteAllForSuite(id);
 
         UUID cascadedPrivateDatasetId;

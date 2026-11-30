@@ -7,10 +7,10 @@
 
 ## 2. Mapping table and repository
 
-- [x] 2.1 Add Flyway `V1.39__CreateTestSuiteSchedulesTable.sql` (`schedule_id VARCHAR(255) PK`, `test_suite_id VARCHAR(36) NOT NULL` FK to `test_suites(id)` ON DELETE CASCADE, `created_by VARCHAR(255) NOT NULL`, `created_at BIGINT NOT NULL`, index on `test_suite_id`), following V1.32 conventions
+- [x] 2.1 Add Flyway `V1.39__CreateTestSuiteSchedulesTable.sql` (`schedule_id VARCHAR(255) PK`, `test_suite_id VARCHAR(36) NOT NULL` (deliberately no foreign key), `created_by VARCHAR(255) NOT NULL`, `created_at BIGINT NOT NULL`, index on `(test_suite_id, created_at DESC)`), following V1.32 conventions
 - [x] 2.2 Run `./gradlew generateJooq` and commit the generated diff (done: `JooqSchemaDriftTest` passes); update `docs/database-schema.md` (table section, Tables Overview, "Last sync" line)
 - [x] 2.3 Add `TestSuiteSchedule` model, `TestSuiteScheduleRecordMapper` and `TestSuiteScheduleRepository` + `PostgresTestSuiteScheduleRepository` (`@Qualifier("metaDsl")`, `@LogExecution`): `save` (explicit `createdAt`), `findById`, `findPageByTestSuiteId` (`Page<T>`/`PageRequest`), `deleteById`
-- [x] 2.4 Add `cleanupTestSuiteSchedules`/`createTestSuiteSchedule` helpers to `MetaTestDataHelper` and a repository functional test (nested in `PostgresFunctionalTests`): save/find/page by suite, FK cascade on suite delete; run it (done: passes)
+- [x] 2.4 Add `cleanupTestSuiteSchedules`/`createTestSuiteSchedule` helpers to `MetaTestDataHelper` and a repository functional test (nested in `PostgresFunctionalTests`): save/find/page by suite, no cascade on suite delete (a row outlives its suite); run it (done: passes)
 
 ## 3. Scheduler client
 
@@ -26,7 +26,7 @@
 - [x] 4.2 Add `ScheduleCronMapper` and `ScheduleRequestBuilder` (`service.domain`, injectable) building scheduler bodies with `ObjectNode`/ObjectMapper (no string concatenation); validate timezone with `ZoneId.of`
 - [x] 4.3 Add service DTOs (`TestSuiteScheduleRequestDto`, `TestSuiteScheduleResponseDto`, `ScheduleCronDto`, `ScheduleRunDto`) with `@Schema` examples and a MapStruct `TestSuiteScheduleMapper` (epoch-ms timestamps, `paused` from `next_run_time`)
 - [x] 4.4 Implement `TestSuiteScheduleService` (`@LogExecution`, no DB transaction around HTTP calls) with the flows in design Decision 6, inject `Clock`, use `TestSuiteService` for suite existence and `AuthorResolver` for `created_by`
-- [x] 4.5 Unit tests: builder payload and URL, cron/timezone validation, 404 unknown suite and unmapped id (scheduler not called), 400 invalid runConfig, list skips scheduler 404, delete tolerates scheduler 404, create compensates when insert fails; run `./gradlew :test --tests "*TestSuiteScheduleServiceTest" --tests "*ScheduleRequestBuilderTest"`
+- [x] 4.5 Unit tests: builder payload and URL, cron/timezone validation, 404 unknown suite and unmapped id (scheduler not called), 400 invalid runConfig, list skips scheduler 404, delete keeps the mapping row and fails on scheduler 404, create compensates when insert fails; run `./gradlew :test --tests "*TestSuiteScheduleServiceTest" --tests "*ScheduleRequestBuilderTest"`
 
 ## 5. Controller and OpenAPI
 
@@ -37,12 +37,12 @@
 ## 6. Functional tests and wiring
 
 - [x] 6.1 Add abstract `TestSuiteScheduleFunctionalTests extends BaseFunctionalTest` with a stubbed scheduler (follow the existing DIAL Core stub approach) and register `@Nested class TestSuiteScheduleTests` in `PostgresFunctionalTests`; use `MetaTestDataHelper` for fixtures and the repository for state assertions
-- [x] 6.2 Cover create→list→get→edit→pause→resume→delete, unmapped id 404, suite-delete cascade and caller-credential forwarding; run `./gradlew :test --tests "com.epam.aidial.evaluation.functional.PostgresFunctionalTests\$TestSuiteScheduleTests"` (done: all pass)
+- [x] 6.2 Cover create→list→get→edit→pause→resume→delete, unmapped id 404, suite deletion with its schedules and caller-credential forwarding; run `./gradlew :test --tests "com.epam.aidial.evaluation.functional.PostgresFunctionalTests\$TestSuiteScheduleTests"` (done: all pass)
 - [x] 6.3 Confirm the app context boots without a callback URL configured (existing functional suite)
 
 ## 7. Documentation and specs
 
-- [x] 7.1 Add `docs/patterns/dial-scheduler.md` (flow, mapping table, callback auth prerequisite for `dial-native`, orphan-on-suite-delete caveat, derived `paused`) and register it in `docs/patterns/README.md`
+- [x] 7.1 Add `docs/patterns/dial-scheduler.md` (flow, mapping table, callback auth prerequisite for `dial-native`, suite-delete cleanup and kept-row caveat, derived `paused`) and register it in `docs/patterns/README.md`
 - [x] 7.2 Update `docs/key-packages.md` with `client.scheduler` and the new data/service/web classes
 - [x] 7.3 Update AGENTS.md per AGENTS.md Maintenance guidelines (done: add the pattern row to the Unique Patterns table)
 - [x] 7.4 Update the relevant spec in `openspec/specs/` (sync `suite-run-scheduling`) and update `openspec/specs/README.md` per Spec Index Maintenance Policy (done: index reflects current specs)
@@ -95,3 +95,10 @@
 - [x] 13.3 Regenerate the front-end handoff with the `fe-api-handoff` skill
 - [x] 13.4 Update `openspec/specs/README.md` per the Spec Index Maintenance Policy if a summary became inaccurate (done: index reflects current specs)
 - [x] 13.5 Run `./gradlew spotlessApply checkstyleMain checkstyleTest build` (done: build green)
+
+## 14. Suite deletion cleans up schedules
+
+- [x] 14.1 Add `TestSuiteScheduleCleanupService` (`service.domain`, `@Service @LogExecution`, not transactional): `deleteSchedule` (scheduler delete, then mapping row; any scheduler error including 404 is rethrown and keeps the row) and `deleteAllForSuite` (best effort: a failure is logged at WARN with the exception as last argument, the row is kept, the remaining schedules are processed); `TestSuiteScheduleRepository.findAllByTestSuiteId`
+- [x] 14.2 Call `deleteAllForSuite` from `TestSuiteService.delete` before the suite is removed, and delegate `TestSuiteScheduleService` delete to `deleteSchedule` (separate service avoids a dependency cycle)
+- [x] 14.3 Guard for the schedule of a deleted suite in `TestSuiteScheduleService`: edit and resume answer 404, get, pause and delete still work
+- [x] 14.4 Tests: `TestSuiteScheduleCleanupServiceTest` (all schedules and rows removed, no scheduler call without schedules, 404 keeps the row, one failure does not stop the rest, single delete rethrows) and the functional test `Should reject editing and resuming a kept schedule of a deleted suite but allow pausing and deleting` in `TestSuiteScheduleFunctionalTests` (done: pass)

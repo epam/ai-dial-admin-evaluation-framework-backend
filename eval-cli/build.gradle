@@ -100,6 +100,9 @@ dependencies {
     annotationProcessor "org.projectlombok:lombok:1.18.48"
 
     constraints {
+        implementation ("commons-codec:commons-codec:${commons_codec_version}") {
+            because("CVE-2026-124077: improper neutralization of NUL characters")
+        }
         implementation ('com.google.guava:guava:33.7.2-jre') {
             because("CVE-2026-102554: CompactHashMap/CompactHashSet/MapMakerInternalMap deserialization uncontrolled memory allocation")
         }

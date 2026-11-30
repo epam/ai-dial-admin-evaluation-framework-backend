@@ -125,7 +125,7 @@ dependencies {
     implementation 'com.azure:azure-identity:1.18.7'
 
     // Database
-    implementation 'org.postgresql:postgresql'
+    implementation "org.postgresql:postgresql:${pg_version}"
 
     implementation 'org.springframework.boot:spring-boot-starter-flyway'
     implementation "org.flywaydb:flyway-core:${flyway_version}"
@@ -173,7 +173,8 @@ dependencies {
 
     // Spring AI MCP server (Streamable HTTP, tools capability only). The transitive
     // spring-boot-starter-web alias is excluded because this project uses spring-boot-starter-webmvc.
-    implementation platform('org.springframework.ai:spring-ai-bom:2.0.2')
+    // CVE-2026-59345: keep Spring AI modules aligned on the patched release.
+    implementation platform('org.springframework.ai:spring-ai-bom:2.0.3')
     implementation('org.springframework.ai:spring-ai-starter-mcp-server-webmvc') {
         exclude group: 'org.springframework.boot', module: 'spring-boot-starter-web'
     }
@@ -201,6 +202,9 @@ dependencies {
     testImplementation "io.zonky.test:embedded-postgres:${embedded_postgres_version}"
 
     constraints {
+        implementation ("commons-codec:commons-codec:${commons_codec_version}") {
+            because("CVE-2026-124077: improper neutralization of NUL characters")
+        }
         implementation ('com.nimbusds:nimbus-jose-jwt:10.10') {
             because("Spring Security 7.2.0 still pulls 10.9.1; previous versions have vulnerabilities")
         }

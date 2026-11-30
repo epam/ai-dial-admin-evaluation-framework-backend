@@ -20,7 +20,10 @@ RUN adduser -u 1001 --disabled-password --gecos "" appuser && \
     mkdir -p /app/eval-cli-work && \
     chown -R appuser:appuser /app
 
-RUN apk add --no-cache bash
+# Upgrade all installed base-image packages (OpenSSL, musl, zlib and X11 libraries when present).
+# Build with --pull --no-cache to avoid reusing a stale base image or this upgrade layer.
+RUN apk --no-cache upgrade && \
+    apk add --no-cache bash
 
 COPY --from=builder --chown=appuser:appuser /build-workspace/eval-cli/build/libs/eval-cli*.jar ./eval-cli.jar
 COPY --chown=appuser:appuser eval-cli/docker-entrypoint.sh /usr/local/bin/

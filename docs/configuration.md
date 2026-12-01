@@ -432,6 +432,7 @@ Scheduled test suite runs are delegated to the DIAL Core scheduler application. 
 | `dial.scheduler.eval-base-url` | `SCHEDULER_EVAL_BASE_URL` | - | Conditional | schedule create/edit | Base URL, reachable from the scheduler, of this backend (for example `http://dial-admin-evaluation-backend.dial-admin.svc.cluster.local:80`). The scheduler calls `{base}/api/v1/test-suites/{suiteId}/runs`. Creating or editing a schedule is rejected with HTTP 400 while it is blank. |
 | `dial.scheduler.service-id` | `SCHEDULER_SERVICE_ID` | `dial-native` | No | - | Scheduler `service_id` that selects the credential the scheduler uses when calling EF. |
 | `dial.scheduler.timeout-seconds` | `SCHEDULER_TIMEOUT_SECONDS` | `120` | No | - | Timeout, in seconds, the scheduler applies to each run-trigger call. Minimum `1`. |
+| `dial.scheduler.fire-detail-timeout-ms` | `SCHEDULER_FIRE_DETAIL_TIMEOUT_MS` | `10000` | No | schedule run-history listing | Overall deadline, in milliseconds, for resolving the EF run links of one page of fire history. Detail calls unfinished by then are cancelled and those fires are returned without a run link (retried on the next request). Minimum `1`. |
 
 ### 5.8 DIAL Application Route Registration
 

@@ -49,6 +49,7 @@ class SchedulerPropertiesTest {
         properties.setAppId("public/dial_scheduler__1.0.0");
         properties.setServiceId("dial-native");
         properties.setTimeoutSeconds(120);
+        properties.setFireDetailTimeoutMs(10_000);
         return properties;
     }
 }

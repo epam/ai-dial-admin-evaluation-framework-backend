@@ -29,4 +29,8 @@ public class SchedulerProperties {
 
     @Min(1)
     private int timeoutSeconds;
+
+    /** Overall deadline, in milliseconds, for resolving the EF run links of one page of fire history. */
+    @Min(1)
+    private long fireDetailTimeoutMs;
 }

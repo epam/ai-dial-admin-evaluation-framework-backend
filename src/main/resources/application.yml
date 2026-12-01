@@ -101,6 +101,7 @@ dial:
     eval-base-url: ${SCHEDULER_EVAL_BASE_URL:}
     service-id: ${SCHEDULER_SERVICE_ID:dial-native}
     timeout-seconds: ${SCHEDULER_TIMEOUT_SECONDS:120}
+    fire-detail-timeout-ms: ${SCHEDULER_FIRE_DETAIL_TIMEOUT_MS:10000}
 
 # DIAL Application mode configuration (proxy mode)
 dial-app-proxy:

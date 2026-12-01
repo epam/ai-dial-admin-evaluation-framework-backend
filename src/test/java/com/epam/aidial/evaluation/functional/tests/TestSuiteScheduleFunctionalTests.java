@@ -51,12 +51,12 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * End-to-end tests of suite schedules against a fake DIAL Core scheduler ({@link SchedulerTestServer}) and the real
- * database. Runs in a context where a callback base URL is configured and the DIAL Core base URL points at the fake.
+ * database. Runs in a context where an eval base URL is configured and the DIAL Core base URL points at the fake.
  */
 @DisplayName("Test Suite Schedule Functional Tests")
 public abstract class TestSuiteScheduleFunctionalTests extends BaseFunctionalTest {
 
-    private static final String CALLBACK_BASE_URL = "http://ef-backend.test:8080";
+    private static final String EVAL_BASE_URL = "http://ef-backend.test:8080";
     private static final long RUN_SETTLE_TIMEOUT_MS = 30_000L;
     private static final long RUN_POLL_INTERVAL_MS = 100L;
 
@@ -142,7 +142,7 @@ public abstract class TestSuiteScheduleFunctionalTests extends BaseFunctionalTes
         assertThat(sent.at("/properties/target_type").asString()).isEqualTo("rest");
         assertThat(sent.at("/properties/method").asString()).isEqualTo("POST");
         assertThat(sent.at("/properties/url").asString())
-                .isEqualTo(CALLBACK_BASE_URL + "/api/v1/test-suites/" + suiteId + "/runs?scheduleRef="
+                .isEqualTo(EVAL_BASE_URL + "/api/v1/test-suites/" + suiteId + "/runs?scheduleRef="
                         + link.getScheduleRef());
         assertThat(sent.at("/properties/payload/runConfig/numberOfRuns").asInt())
                 .isEqualTo(2);
@@ -192,7 +192,7 @@ public abstract class TestSuiteScheduleFunctionalTests extends BaseFunctionalTes
         final JsonNode sentUpdate = parse(scheduler().requests("PUT").get(0).body());
         assertThat(sentUpdate.at("/properties/url").asString())
                 .as("edit keeps the schedule's reference in the callback URL")
-                .isEqualTo(CALLBACK_BASE_URL + "/api/v1/test-suites/" + suiteId + "/runs?scheduleRef="
+                .isEqualTo(EVAL_BASE_URL + "/api/v1/test-suites/" + suiteId + "/runs?scheduleRef="
                         + repository.findById(id).orElseThrow().getScheduleRef());
 
         final ResponseEntity<TestSuiteScheduleResponseDto> paused =
@@ -692,7 +692,7 @@ public abstract class TestSuiteScheduleFunctionalTests extends BaseFunctionalTes
     private ResponseEntity<TestSuiteRunResponseDto> fire(String scheduleId) {
         final JsonNode properties =
                 scheduler().schedule(scheduleId).orElseThrow().path("properties");
-        final String url = properties.path("url").asString().replace(CALLBACK_BASE_URL, baseUrl());
+        final String url = properties.path("url").asString().replace(EVAL_BASE_URL, baseUrl());
         return track(restTemplate.postForEntity(
                 url, jsonEntity(properties.path("payload").toString()), TestSuiteRunResponseDto.class));
     }

@@ -22,7 +22,7 @@ public class SchedulerProperties {
     @NotBlank
     private String appId;
 
-    private String callbackBaseUrl;
+    private String evalBaseUrl;
 
     @NotBlank
     private String serviceId;

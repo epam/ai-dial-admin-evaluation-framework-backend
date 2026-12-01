@@ -21,7 +21,7 @@ Manage   EF UI -> EF BE  POST /api/v1/test-suites/{id}/schedules
              5. TestSuiteScheduleRepository.save    (schedule_id -> test_suite_id, schedule_ref)
                   on failure: best-effort DialSchedulerClient.delete, then rethrow
 
-Fire     scheduler (cron) -> POST {callback-base-url}/api/v1/test-suites/{id}/runs?scheduleRef=<ref>   {"runConfig": ...}
+Fire     scheduler (cron) -> POST {eval-base-url}/api/v1/test-suites/{id}/runs?scheduleRef=<ref>   {"runConfig": ...}
            authenticated with the credential the scheduler holds for `service-id` (default dial-native)
            TestSuiteRunService.createRun(suiteId, runConfig, scheduleRef)
              ScheduleRefResolver: (ref, suiteId) -> schedule id, else ignored with a WARN   -> run is tagged or untagged
@@ -180,4 +180,4 @@ Two different credentials are involved:
   endpoint only (like the real scheduler). The tests POST the stored callback URL to EF as the scheduler would, so
   tagging, scheduled naming and fire-history linking run end to end;
   `TestSuiteScheduleRepositoryTests` covers the link table.
-- `OpenApiExamplesTests` sets `dial.scheduler.callback-base-url` so the schedule endpoints are fully configured.
+- `OpenApiExamplesTests` sets `dial.scheduler.eval-base-url` so the schedule endpoints are fully configured.

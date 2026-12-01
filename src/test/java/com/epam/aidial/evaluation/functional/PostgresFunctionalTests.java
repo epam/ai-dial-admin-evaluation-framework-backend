@@ -674,7 +674,7 @@ public class PostgresFunctionalTests extends FunctionalTests {
 
     // Scheduling on, with DIAL Core's base URL pointing at an in-memory fake of the scheduler application.
     @Nested
-    @TestPropertySource(properties = {"dial.scheduler.callback-base-url=http://ef-backend.test:8080"})
+    @TestPropertySource(properties = {"dial.scheduler.eval-base-url=http://ef-backend.test:8080"})
     @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
     class TestSuiteScheduleTests extends TestSuiteScheduleFunctionalTests {
         private static final SchedulerTestServer SCHEDULER = new SchedulerTestServer();
@@ -695,9 +695,9 @@ public class PostgresFunctionalTests extends FunctionalTests {
         }
     }
 
-    // Scheduling endpoints need a callback base URL to build run URLs, so this context configures one.
+    // Scheduling endpoints need an eval base URL to build run URLs, so this context configures one.
     @Nested
-    @TestPropertySource(properties = {"dial.scheduler.callback-base-url=http://ef-backend.test:8080"})
+    @TestPropertySource(properties = {"dial.scheduler.eval-base-url=http://ef-backend.test:8080"})
     class OpenApiExamplesTests extends OpenApiExamplesFunctionalTests {}
 
     @Nested

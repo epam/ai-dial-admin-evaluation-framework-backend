@@ -30,7 +30,7 @@ class ScheduleRequestBuilderTest {
         properties = new SchedulerProperties();
         properties.setAppId("public/dial_scheduler__1.0.0");
         properties.setServiceId("dial-native");
-        properties.setCallbackBaseUrl("http://ef-backend.dial-admin.svc.cluster.local:80");
+        properties.setEvalBaseUrl("http://ef-backend.dial-admin.svc.cluster.local:80");
         properties.setTimeoutSeconds(120);
         // Mirrors the application's shared ObjectMapper, which omits null properties.
         final JsonMapper objectMapper = JsonMapper.builder()
@@ -49,13 +49,13 @@ class ScheduleRequestBuilderTest {
     }
 
     @Test
-    @DisplayName("shouldRejectRequestWhenCallbackBaseUrlIsNotConfigured")
-    void shouldRejectRequestWhenCallbackBaseUrlIsNotConfigured() {
-        properties.setCallbackBaseUrl(" ");
+    @DisplayName("shouldRejectRequestWhenEvalBaseUrlIsNotConfigured")
+    void shouldRejectRequestWhenEvalBaseUrlIsNotConfigured() {
+        properties.setEvalBaseUrl(" ");
 
         assertThatThrownBy(() -> builder.build(SUITE_ID, requestDto("Europe/Berlin"), "ref-1"))
                 .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("dial.scheduler.callback-base-url");
+                .hasMessageContaining("dial.scheduler.eval-base-url");
     }
 
     @Test
@@ -105,9 +105,9 @@ class ScheduleRequestBuilderTest {
     }
 
     @Test
-    @DisplayName("shouldNotDoubleTheSlashWhenCallbackBaseUrlEndsWithSlash")
-    void shouldNormalizeTrailingSlashOfCallbackBaseUrl() {
-        properties.setCallbackBaseUrl("http://ef-backend:8080/");
+    @DisplayName("shouldNotDoubleTheSlashWhenEvalBaseUrlEndsWithSlash")
+    void shouldNormalizeTrailingSlashOfEvalBaseUrl() {
+        properties.setEvalBaseUrl("http://ef-backend:8080/");
 
         assertThat(builder.runUrl(SUITE_ID, "ref-1"))
                 .isEqualTo("http://ef-backend:8080/api/v1/test-suites/" + SUITE_ID + "/runs?scheduleRef=ref-1");

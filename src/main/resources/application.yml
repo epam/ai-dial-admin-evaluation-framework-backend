@@ -98,7 +98,7 @@ dial:
     read-timeout-ms: ${DIAL_ADAS_READ_TIMEOUT_MS:30000}
   scheduler:
     app-id: ${SCHEDULER_APP_ID:public/dial_scheduler__1.0.0}
-    callback-base-url: ${SCHEDULER_CALLBACK_BASE_URL:}
+    eval-base-url: ${SCHEDULER_EVAL_BASE_URL:}
     service-id: ${SCHEDULER_SERVICE_ID:dial-native}
     timeout-seconds: ${SCHEDULER_TIMEOUT_SECONDS:120}
 

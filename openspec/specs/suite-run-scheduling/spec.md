@@ -14,11 +14,11 @@ Status: **Implemented**
 
 
 ### Requirement: Scheduling configuration
-The system SHALL always expose schedule endpoints and the scheduler client. `dial.scheduler.callback-base-url` MAY be blank at startup, but creating or editing a schedule while it is blank SHALL be rejected with HTTP 400. Defaults SHALL be defined in `application.yml`: `app-id=public/dial_scheduler__1.0.0` (env `SCHEDULER_APP_ID`), `service-id=dial-native` (env `SCHEDULER_SERVICE_ID`), `timeout-seconds=120` (env `SCHEDULER_TIMEOUT_SECONDS`); `callback-base-url` is set through `SCHEDULER_CALLBACK_BASE_URL` and has no default.
+The system SHALL always expose schedule endpoints and the scheduler client. `dial.scheduler.eval-base-url` MAY be blank at startup, but creating or editing a schedule while it is blank SHALL be rejected with HTTP 400. Defaults SHALL be defined in `application.yml`: `app-id=public/dial_scheduler__1.0.0` (env `SCHEDULER_APP_ID`), `service-id=dial-native` (env `SCHEDULER_SERVICE_ID`), `timeout-seconds=120` (env `SCHEDULER_TIMEOUT_SECONDS`); `eval-base-url` is set through `SCHEDULER_EVAL_BASE_URL` and has no default.
 Status: **Implemented**
 
 #### Scenario: Missing callback URL
-- **WHEN** `callback-base-url` is blank and a schedule is created or edited
+- **WHEN** `eval-base-url` is blank and a schedule is created or edited
 - **THEN** the request is rejected with HTTP 400
 
 ### Requirement: Suite-to-schedule mapping
@@ -42,7 +42,7 @@ Status: **Implemented**
 - **THEN** edit and resume answer 404, while get, pause and delete still work for the schedule's owner
 
 ### Requirement: Create a suite schedule
-`POST /api/v1/test-suites/{suiteId}/schedules` SHALL create a schedule in the DIAL Core scheduler app by calling `POST {core}/v1/deployments/applications/{appId}/route/v1/schedules/` with: `display_name` from the request name, `description` if given, `service_id` from configuration, `timezone` from the request (default `UTC`), `trigger.cron.fields` from the request cron, and `properties` = `{target_type: "rest", method: "POST", url: "{callbackBaseUrl}/api/v1/test-suites/{suiteId}/runs?scheduleRef=<ref>", payload: {runConfig: <request runConfig>}, timeout: <timeout-seconds>}`. The call SHALL carry the caller's credential. `<ref>` is an EF-generated UUID stored with the schedule's link row (see *Runs are tagged with the schedule that started them*). After the scheduler accepts it, the system SHALL insert the mapping row and return 201 with the schedule (id, name, suite id, cron, timezone, runConfig, paused, next run time and created/updated timestamps as epoch milliseconds).
+`POST /api/v1/test-suites/{suiteId}/schedules` SHALL create a schedule in the DIAL Core scheduler app by calling `POST {core}/v1/deployments/applications/{appId}/route/v1/schedules/` with: `display_name` from the request name, `description` if given, `service_id` from configuration, `timezone` from the request (default `UTC`), `trigger.cron.fields` from the request cron, and `properties` = `{target_type: "rest", method: "POST", url: "{evalBaseUrl}/api/v1/test-suites/{suiteId}/runs?scheduleRef=<ref>", payload: {runConfig: <request runConfig>}, timeout: <timeout-seconds>}`. The call SHALL carry the caller's credential. `<ref>` is an EF-generated UUID stored with the schedule's link row (see *Runs are tagged with the schedule that started them*). After the scheduler accepts it, the system SHALL insert the mapping row and return 201 with the schedule (id, name, suite id, cron, timezone, runConfig, paused, next run time and created/updated timestamps as epoch milliseconds).
 Status: **Implemented**
 
 #### Scenario: Successful creation

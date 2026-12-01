@@ -4,9 +4,11 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,7 +29,7 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * In-memory stand-in for the DIAL Core scheduler application, reached through DIAL Core's application route
  * ({@code /v1/deployments/applications/{appId}/route/v1/schedules/...}). Implements only what EF calls (create,
- * get, update, delete, pause, resume, list runs, get run), records every request with the credential headers it carried,
+ * get, list by metadata, update, delete, pause, resume, list runs, get run), records every request with the credential headers it carried,
  * and can be told to fail the next calls.
  */
 @Slf4j
@@ -40,6 +42,7 @@ public final class SchedulerTestServer implements AutoCloseable {
     private static final String ROUTE_MARKER = "/route/v1/schedules";
     private static final String JSON = "application/json";
     private static final int NOT_FOUND = 404;
+    private static final String METADATA_FILTER_PREFIX = "metadata__";
 
     private final HttpServer server;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -117,6 +120,14 @@ public final class SchedulerTestServer implements AutoCloseable {
         body.set("properties", mapper.createObjectNode());
         schedules.put(id, newSchedule(id, body));
         return id;
+    }
+
+    /** Drops the schedule's metadata, as for a schedule created before EF wrote any. */
+    public void clearMetadata(String id) {
+        final ObjectNode schedule = schedules.get(id);
+        if (schedule != null) {
+            schedule.set("metadata", mapper.createObjectNode());
+        }
     }
 
     /** Removes the schedule, as if it had been deleted directly in the scheduler. */
@@ -203,6 +214,8 @@ public final class SchedulerTestServer implements AutoCloseable {
         final String method = exchange.getRequestMethod();
         if (segments.length == 0 && "POST".equals(method)) {
             create(exchange, body);
+        } else if (segments.length == 0 && "GET".equals(method)) {
+            listSchedules(exchange);
         } else if (segments.length == 1) {
             item(exchange, method, segments[0], body);
         } else if (segments.length == 2 && "POST".equals(method) && isPauseOrResume(segments[1])) {
@@ -214,6 +227,54 @@ public final class SchedulerTestServer implements AutoCloseable {
         } else {
             respond(exchange, NOT_FOUND, detail("unsupported scheduler call"));
         }
+    }
+
+    /**
+     * The collection endpoint: live schedules whose metadata matches every {@code metadata__<key>} parameter, newest
+     * first, as summary rows (no {@code properties} and no {@code metadata}, like the real scheduler's list).
+     */
+    private void listSchedules(HttpExchange exchange) throws IOException {
+        final Map<String, String> query = queryParams(exchange.getRequestURI().getRawQuery());
+        final int limit = Integer.parseInt(query.getOrDefault("limit", "20"));
+        final int offset = Integer.parseInt(query.getOrDefault("offset", "0"));
+        final List<ObjectNode> matching = schedules.values().stream()
+                .filter(schedule -> !schedule.path("is_deleted").asBoolean())
+                .filter(schedule -> matchesMetadata(schedule, query))
+                .sorted(Comparator.comparing((ObjectNode schedule) ->
+                                schedule.path("created_at").asString())
+                        .reversed())
+                .toList();
+        final ArrayNode results = mapper.createArrayNode();
+        matching.stream()
+                .skip(offset)
+                .limit(limit)
+                .map(SchedulerTestServer::toSummary)
+                .forEach(results::add);
+        final ObjectNode page = mapper.createObjectNode();
+        page.put("count", matching.size());
+        page.put("limit", limit);
+        page.put("offset", offset);
+        page.set("results", results);
+        page.putNull("next");
+        page.putNull("previous");
+        respond(exchange, 200, page);
+    }
+
+    private static boolean matchesMetadata(ObjectNode schedule, Map<String, String> query) {
+        return query.entrySet().stream()
+                .filter(e -> e.getKey().startsWith(METADATA_FILTER_PREFIX))
+                .allMatch(e -> schedule.path("metadata")
+                        .path(e.getKey().substring(METADATA_FILTER_PREFIX.length()))
+                        .asString()
+                        .equals(URLDecoder.decode(e.getValue(), StandardCharsets.UTF_8)));
+    }
+
+    private static ObjectNode toSummary(ObjectNode schedule) {
+        final ObjectNode summary = schedule.deepCopy();
+        summary.remove("properties");
+        summary.remove("metadata");
+        summary.put("trigger_type", "cron");
+        return summary;
     }
 
     private void create(HttpExchange exchange, String body) throws IOException {
@@ -320,6 +381,7 @@ public final class SchedulerTestServer implements AutoCloseable {
         schedule.set("trigger", request.get("trigger"));
         schedule.set("timezone", request.get("timezone"));
         schedule.set("properties", request.get("properties"));
+        schedule.set("metadata", request.has("metadata") ? request.get("metadata") : mapper.createObjectNode());
         schedule.put("is_deleted", false);
         schedule.put("created_by", "scheduler-test-user");
         schedule.put("created_at", now);

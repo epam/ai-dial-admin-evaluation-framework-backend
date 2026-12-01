@@ -19,6 +19,7 @@ import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerCronTrigger;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerPage;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerRunListItem;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerRunResponse;
+import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleListItem;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleProperties;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleRequest;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleResponse;
@@ -188,6 +189,28 @@ class DialSchedulerClientTest {
                 .containsExactly("success", "in_progress");
         assertThat(runs.getResults().get(0).getEndTime()).isEqualTo(Instant.parse("2026-11-25T10:00:03Z"));
         assertThat(runs.getResults().get(1).getEndTime()).isNull();
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("listByMetadata filters by the metadata key, pages, and parses the summary rows")
+    void listByMetadataFiltersAndParsesPage() {
+        String page = """
+                {"count":1,"limit":100,"offset":0,"next":null,"previous":null,"results":[\
+                {"id":"sch-1","display_name":"Nightly","next_run_time":null,"trigger":{},"timezone":"UTC",\
+                "is_deleted":false,"created_by":"u","created_at":"2026-11-25T10:00:00Z",\
+                "updated_at":"2026-11-25T10:00:00Z","trigger_type":"cron","service_id":"svc"}]}
+                """;
+        server.expect(requestTo(SCHEDULES_ROOT + "/?metadata__ef_suite_id=suite%201&limit=100&offset=0"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(page, MediaType.APPLICATION_JSON));
+
+        SchedulerPage<SchedulerScheduleListItem> result = client.listByMetadata("ef_suite_id", "suite 1", 100, 0);
+
+        assertThat(result.getCount()).isEqualTo(1);
+        assertThat(result.getResults())
+                .extracting(SchedulerScheduleListItem::getId)
+                .containsExactly("sch-1");
         server.verify();
     }
 

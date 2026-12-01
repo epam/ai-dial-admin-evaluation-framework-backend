@@ -15,8 +15,10 @@ import static org.mockito.Mockito.when;
 import com.epam.aidial.evaluation.client.scheduler.DialSchedulerClient;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerPage;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerRunListItem;
+import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleListItem;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleRequest;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleResponse;
+import com.epam.aidial.evaluation.constants.ScheduleConstants;
 import com.epam.aidial.evaluation.data.db.model.TestSuiteSchedule;
 import com.epam.aidial.evaluation.data.db.model.pagination.Page;
 import com.epam.aidial.evaluation.data.db.model.pagination.PageRequest;
@@ -228,19 +230,20 @@ class TestSuiteScheduleServiceTest {
     }
 
     @Test
-    @DisplayName("shouldPageMappingRowsAndOmitSchedulesTheSchedulerNoLongerHas")
+    @DisplayName("shouldReadSuiteSchedulesInBulkByMetadataAndOmitOnesTheSchedulerNoLongerHas")
     void shouldOmitExternallyDeletedSchedulesFromList() {
         final TestSuiteSchedule kept = link("sch-1");
         final TestSuiteSchedule gone = link("sch-2");
         final PageRequest pageRequest = PageRequest.of(0, 2);
-        final SchedulerScheduleResponse remote = remote("sch-1");
+        final SchedulerScheduleListItem item = listItem("sch-1");
         final TestSuiteScheduleResponseDto dto = new TestSuiteScheduleResponseDto();
         when(testSuiteService.existsById(SUITE_ID)).thenReturn(true);
         when(repository.findPageByTestSuiteId(SUITE_ID, pageRequest))
                 .thenReturn(Page.of(List.of(kept, gone), pageRequest, 5));
-        when(schedulerClient.get("sch-1")).thenReturn(remote);
+        when(schedulerClient.listByMetadata(ScheduleConstants.METADATA_SUITE_ID_KEY, SUITE_ID.toString(), 100, 0))
+                .thenReturn(schedulePage(1, item));
         when(schedulerClient.get("sch-2")).thenThrow(new DialCoreClientException(HttpStatus.NOT_FOUND, "gone"));
-        when(mapper.toDto(remote, kept)).thenReturn(dto);
+        when(mapper.toListDto(item, kept)).thenReturn(dto);
 
         final PageResponseDto<TestSuiteScheduleResponseDto> page = service.listForSuite(SUITE_ID, 0, 2);
 
@@ -249,16 +252,75 @@ class TestSuiteScheduleServiceTest {
         assertThat(page.getTotalPages()).isEqualTo(3);
         assertThat(page.getPage()).isZero();
         assertThat(page.getSize()).isEqualTo(2);
+        verify(schedulerClient, never()).get("sch-1");
     }
 
     @Test
-    @DisplayName("shouldPropagateSchedulerFailuresOtherThanNotFoundWhenListing")
+    @DisplayName("shouldFetchAScheduleMissingFromTheBulkReadIndividuallyAndDropItsRunConfig")
+    void shouldFallBackToSingleFetchForScheduleWithoutMetadata() {
+        final TestSuiteSchedule legacy = link("sch-legacy");
+        final PageRequest pageRequest = PageRequest.of(0, 10);
+        final SchedulerScheduleResponse remote = remote("sch-legacy");
+        final TestSuiteScheduleResponseDto dto = new TestSuiteScheduleResponseDto();
+        dto.setRunConfig(new RunConfigDto());
+        when(testSuiteService.existsById(SUITE_ID)).thenReturn(true);
+        when(repository.findPageByTestSuiteId(SUITE_ID, pageRequest))
+                .thenReturn(Page.of(List.of(legacy), pageRequest, 1));
+        when(schedulerClient.listByMetadata(ScheduleConstants.METADATA_SUITE_ID_KEY, SUITE_ID.toString(), 100, 0))
+                .thenReturn(schedulePage(0));
+        when(schedulerClient.get("sch-legacy")).thenReturn(remote);
+        when(mapper.toDto(remote, legacy)).thenReturn(dto);
+
+        final PageResponseDto<TestSuiteScheduleResponseDto> page = service.listForSuite(SUITE_ID, 0, 10);
+
+        assertThat(page.getContent()).containsExactly(dto);
+        assertThat(page.getContent().get(0).getRunConfig()).isNull();
+    }
+
+    @Test
+    @DisplayName("shouldReadEveryPageOfTheSchedulersBulkListWhenTheSuiteHasMoreThanOnePage")
+    void shouldReadAllBulkPages() {
+        final TestSuiteSchedule first = link("sch-1");
+        final TestSuiteSchedule second = link("sch-2");
+        final PageRequest pageRequest = PageRequest.of(0, 10);
+        final SchedulerScheduleListItem item1 = listItem("sch-1");
+        final SchedulerScheduleListItem item2 = listItem("sch-2");
+        when(testSuiteService.existsById(SUITE_ID)).thenReturn(true);
+        when(repository.findPageByTestSuiteId(SUITE_ID, pageRequest))
+                .thenReturn(Page.of(List.of(first, second), pageRequest, 2));
+        when(schedulerClient.listByMetadata(ScheduleConstants.METADATA_SUITE_ID_KEY, SUITE_ID.toString(), 100, 0))
+                .thenReturn(schedulePage(101, item1));
+        when(schedulerClient.listByMetadata(ScheduleConstants.METADATA_SUITE_ID_KEY, SUITE_ID.toString(), 100, 100))
+                .thenReturn(schedulePage(101, item2));
+        when(mapper.toListDto(item1, first)).thenReturn(new TestSuiteScheduleResponseDto());
+        when(mapper.toListDto(item2, second)).thenReturn(new TestSuiteScheduleResponseDto());
+
+        assertThat(service.listForSuite(SUITE_ID, 0, 10).getContent()).hasSize(2);
+
+        verify(schedulerClient, never()).get(anyString());
+    }
+
+    @Test
+    @DisplayName("shouldNotCallSchedulerWhenTheSuiteHasNoSchedules")
+    void shouldNotCallSchedulerForEmptyPage() {
+        final PageRequest pageRequest = PageRequest.of(0, 10);
+        when(testSuiteService.existsById(SUITE_ID)).thenReturn(true);
+        when(repository.findPageByTestSuiteId(SUITE_ID, pageRequest)).thenReturn(Page.of(List.of(), pageRequest, 0));
+
+        assertThat(service.listForSuite(SUITE_ID, 0, 10).getContent()).isEmpty();
+
+        verifyNoInteractions(schedulerClient);
+    }
+
+    @Test
+    @DisplayName("shouldPropagateSchedulerFailuresOfTheBulkReadWhenListing")
     void shouldPropagateNonNotFoundErrorsOnList() {
         final PageRequest pageRequest = PageRequest.of(0, 2);
         when(testSuiteService.existsById(SUITE_ID)).thenReturn(true);
         when(repository.findPageByTestSuiteId(SUITE_ID, pageRequest))
                 .thenReturn(Page.of(List.of(link("sch-1")), pageRequest, 1));
-        when(schedulerClient.get("sch-1")).thenThrow(new DialCoreClientException(HttpStatus.SERVICE_UNAVAILABLE, "x"));
+        when(schedulerClient.listByMetadata(anyString(), anyString(), eq(100), eq(0)))
+                .thenThrow(new DialCoreClientException(HttpStatus.SERVICE_UNAVAILABLE, "x"));
 
         assertThatThrownBy(() -> service.listForSuite(SUITE_ID, 0, 2))
                 .isInstanceOfSatisfying(
@@ -509,6 +571,18 @@ class TestSuiteScheduleServiceTest {
                 .name("Nightly")
                 .cron(ScheduleCronDto.builder().hour("2").build())
                 .runConfig(RunConfigDto.builder().numberOfRuns(1).build())
+                .build();
+    }
+
+    private static SchedulerScheduleListItem listItem(String id) {
+        return SchedulerScheduleListItem.builder().id(id).build();
+    }
+
+    private static SchedulerPage<SchedulerScheduleListItem> schedulePage(
+            long count, SchedulerScheduleListItem... items) {
+        return SchedulerPage.<SchedulerScheduleListItem>builder()
+                .count(count)
+                .results(List.of(items))
                 .build();
     }
 

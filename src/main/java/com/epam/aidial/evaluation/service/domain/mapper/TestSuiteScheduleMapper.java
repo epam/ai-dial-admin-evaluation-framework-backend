@@ -1,6 +1,7 @@
 package com.epam.aidial.evaluation.service.domain.mapper;
 
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerRunListItem;
+import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleListItem;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleResponse;
 import com.epam.aidial.evaluation.constants.ScheduleConstants;
 import com.epam.aidial.evaluation.data.db.model.TestSuiteSchedule;
@@ -44,6 +45,21 @@ public abstract class TestSuiteScheduleMapper {
     @Mapping(target = "createdAt", source = "remote.createdAt")
     @Mapping(target = "updatedAt", source = "remote.updatedAt")
     public abstract TestSuiteScheduleResponseDto toDto(SchedulerScheduleResponse remote, TestSuiteSchedule link);
+
+    /** From a list row, which has no {@code properties}: {@code runConfig} stays null. */
+    @Mapping(target = "id", source = "remote.id")
+    @Mapping(target = "name", source = "remote.displayName")
+    @Mapping(target = "description", source = "remote.description")
+    @Mapping(target = "testSuiteId", source = "link.testSuiteId")
+    @Mapping(target = "cron", expression = "java(cronMapper.fromTrigger(remote.getTrigger()))")
+    @Mapping(target = "timezone", source = "remote.timezone")
+    @Mapping(target = "runConfig", ignore = true)
+    @Mapping(target = "paused", expression = "java(remote.getNextRunTime() == null)")
+    @Mapping(target = "nextRunTime", source = "remote.nextRunTime")
+    @Mapping(target = "createdBy", source = "link.createdBy")
+    @Mapping(target = "createdAt", source = "remote.createdAt")
+    @Mapping(target = "updatedAt", source = "remote.updatedAt")
+    public abstract TestSuiteScheduleResponseDto toListDto(SchedulerScheduleListItem remote, TestSuiteSchedule link);
 
     /** The run id and status are not on the scheduler's list item; the service fills them in afterwards. */
     @Mapping(target = "testSuiteRunId", ignore = true)

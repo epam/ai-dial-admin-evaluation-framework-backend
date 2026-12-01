@@ -37,9 +37,11 @@ answers **404 without calling the scheduler** when there is none, so EF only eve
 
 ## Why a link table
 
-The scheduler's list response (`ScheduleListItem`) carries no `properties` (so no target URL) and no `metadata`,
-and cannot be filtered by either. Without a link, "the schedules of suite X" would need one detail call per
-schedule the caller owns. `test_suite_schedules(schedule_id PK, test_suite_id (no FK), created_by,
+The scheduler's list response (`ScheduleListItem`) carries no `properties` (so no target URL, no run configuration) and
+no `metadata`; it can be filtered by `metadata__<key>` but not by id. EF writes `metadata.ef_suite_id` on every create
+and edit and uses that filter to bulk-read a suite's schedules, but the link table stays the source of truth
+(ownership, author, `schedule_ref`, cleanup of a deleted suite's schedules, totals); metadata is only a read
+optimisation. Without a link, "the schedules of suite X" would depend on a metadata that anyone can edit. `test_suite_schedules(schedule_id PK, test_suite_id (no FK), created_by,
 created_at, schedule_ref)` is the whole local state; cron, run configuration, state and history live only in the
 scheduler. See [database-schema](../database-schema.md).
 
@@ -96,9 +98,11 @@ The scheduler's fire list has no recorded response, so a fire is linked to its E
   which is also true for a trigger that has ended; `nextRunTime` is returned so clients can see the raw value.
 - **Soft delete.** The scheduler deletes softly (`is_deleted`). An `is_deleted=true` schedule is treated like a
   missing one on get and list.
-- **List pages the link rows**, then fetches each schedule (one scheduler call per row on the page, sequential).
-  A schedule the scheduler no longer has is omitted, so a page can hold fewer items than `size`; `totalElements`
-  still counts the link rows.
+- **List pages the link rows**, then reads the suite's schedules from the scheduler in bulk (`GET /schedules/` filtered
+  by `metadata__ef_suite_id`, all pages of 100). List items carry no `runConfig` (the list rows have no `properties`);
+  get, create and edit still return it. A link whose schedule the bulk read did not return (created before the metadata
+  existed, until its first edit) is fetched individually. A schedule the scheduler no longer has is omitted, so a page
+  can hold fewer items than `size`; `totalElements` still counts the link rows.
 - **Upstream errors** surface as `DialCoreClientException` and go through the shared `DialCoreErrorMapper`:
   `403` stays `403`; `401`, `404` and `5xx` become `502`; other `4xx` become `400`. So pausing a mapped schedule
   the scheduler has lost answers `502`, not `404` (get, list and delete handle a lost schedule explicitly).

@@ -3,8 +3,10 @@ package com.epam.aidial.evaluation.service.domain;
 import com.epam.aidial.evaluation.client.scheduler.DialSchedulerClient;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerPage;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerRunListItem;
+import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleListItem;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleRequest;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleResponse;
+import com.epam.aidial.evaluation.constants.ScheduleConstants;
 import com.epam.aidial.evaluation.data.db.model.TestSuiteSchedule;
 import com.epam.aidial.evaluation.data.db.model.pagination.Page;
 import com.epam.aidial.evaluation.data.db.model.pagination.PageRequest;
@@ -18,10 +20,13 @@ import com.epam.aidial.evaluation.service.domain.dto.TestSuiteScheduleResponseDt
 import com.epam.aidial.evaluation.service.domain.exception.EntityNotFoundException;
 import com.epam.aidial.evaluation.service.domain.mapper.TestSuiteScheduleMapper;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
@@ -78,14 +83,18 @@ public class TestSuiteScheduleService {
     }
 
     /**
-     * Lists the suite's schedules, newest first. Each mapped schedule is fetched from the scheduler; one that no
-     * longer exists there (deleted outside EF) is omitted, so a page can hold fewer items than its size.
+     * Lists the suite's schedules, newest first, without their run configuration. The mapped schedules are read from
+     * the scheduler in bulk (filtered by the suite id kept in their metadata); one the bulk read does not return is
+     * fetched individually, which covers schedules created before the metadata was written. One that no longer exists
+     * in the scheduler (deleted outside EF) is omitted, so a page can hold fewer items than its size.
      */
     public PageResponseDto<TestSuiteScheduleResponseDto> listForSuite(UUID suiteId, int page, int size) {
         requireSuite(suiteId);
         final Page<TestSuiteSchedule> links = repository.findPageByTestSuiteId(suiteId, PageRequest.of(page, size));
+        final Map<String, SchedulerScheduleListItem> remoteById =
+                links.getContent().isEmpty() ? Map.of() : fetchSuiteSchedules(suiteId);
         final List<TestSuiteScheduleResponseDto> content = links.getContent().stream()
-                .map(this::fetchActive)
+                .map(link -> toListDto(link, remoteById.get(link.getScheduleId())))
                 .flatMap(Optional::stream)
                 .toList();
         return PageResponseDto.<TestSuiteScheduleResponseDto>builder()
@@ -95,6 +104,35 @@ public class TestSuiteScheduleService {
                 .totalElements(links.getTotalElements())
                 .totalPages(links.getTotalPages())
                 .build();
+    }
+
+    private Optional<TestSuiteScheduleResponseDto> toListDto(TestSuiteSchedule link, SchedulerScheduleListItem remote) {
+        if (remote != null) {
+            return Optional.of(mapper.toListDto(remote, link));
+        }
+        return fetchActive(link).map(dto -> {
+            dto.setRunConfig(null);
+            return dto;
+        });
+    }
+
+    /** Every live schedule of the suite known to the scheduler, keyed by id; a suite has few, so all pages are read. */
+    private Map<String, SchedulerScheduleListItem> fetchSuiteSchedules(UUID suiteId) {
+        final List<SchedulerScheduleListItem> all = new ArrayList<>();
+        int offset = 0;
+        SchedulerPage<SchedulerScheduleListItem> remote;
+        do {
+            remote = schedulerClient.listByMetadata(
+                    ScheduleConstants.METADATA_SUITE_ID_KEY,
+                    suiteId.toString(),
+                    ScheduleConstants.SCHEDULE_LIST_PAGE_SIZE,
+                    offset);
+            all.addAll(remote.getResults());
+            offset += ScheduleConstants.SCHEDULE_LIST_PAGE_SIZE;
+        } while (!remote.getResults().isEmpty() && offset < remote.getCount());
+        return all.stream()
+                .collect(Collectors.toMap(
+                        SchedulerScheduleListItem::getId, Function.identity(), (first, second) -> first));
     }
 
     public TestSuiteScheduleResponseDto get(String scheduleId) {

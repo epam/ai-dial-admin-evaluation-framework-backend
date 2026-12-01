@@ -70,8 +70,9 @@ public class TestSuiteScheduleController {
     @GetMapping(value = "/api/v1/test-suites/{testSuiteId}/schedules", produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(
             summary = "List the schedules of a test suite",
-            description = "Returns the suite's schedules, newest first. A schedule that was removed from the "
-                    + "scheduler outside this service is omitted, so a page can hold fewer items than its size.")
+            description = "Returns the suite's schedules, newest first, without their run configuration "
+                    + "(use the get endpoint for it). A schedule that was removed from the scheduler outside this "
+                    + "service is omitted, so a page can hold fewer items than its size.")
     @ApiResponse(responseCode = "200", description = "Page of schedules")
     @ApiResponse(responseCode = "404", description = "Test suite not found")
     public PageResponseDto<TestSuiteScheduleResponseDto> list(

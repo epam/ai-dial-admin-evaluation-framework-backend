@@ -3,9 +3,11 @@ package com.epam.aidial.evaluation.client.scheduler;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerPage;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerRunListItem;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerRunResponse;
+import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleListItem;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleRequest;
 import com.epam.aidial.evaluation.client.scheduler.dto.SchedulerScheduleResponse;
 import com.epam.aidial.evaluation.configuration.properties.scheduler.SchedulerProperties;
+import com.epam.aidial.evaluation.constants.ScheduleConstants;
 import com.epam.aidial.evaluation.runner.client.dialcore.DialCoreClientException;
 import com.epam.aidial.evaluation.runner.config.logging.LogExecution;
 import java.util.function.Supplier;
@@ -41,6 +43,8 @@ public class DialSchedulerClient {
 
     private static final ParameterizedTypeReference<SchedulerPage<SchedulerRunListItem>> RUN_PAGE_TYPE =
             new ParameterizedTypeReference<>() {};
+    private static final ParameterizedTypeReference<SchedulerPage<SchedulerScheduleListItem>> SCHEDULE_PAGE_TYPE =
+            new ParameterizedTypeReference<>() {};
 
     @Qualifier("dialSchedulerRestClient")
     private final RestClient restClient;
@@ -69,6 +73,26 @@ public class DialSchedulerClient {
                         .accept(MediaType.APPLICATION_JSON)
                         .retrieve()
                         .body(SchedulerScheduleResponse.class));
+    }
+
+    /**
+     * One page of the caller's live schedules whose metadata has {@code metadataKey} equal to {@code metadataValue},
+     * newest first. Rows are summaries: they carry no run configuration.
+     */
+    public SchedulerPage<SchedulerScheduleListItem> listByMetadata(
+            String metadataKey, String metadataValue, int limit, int offset) {
+        return call(
+                "list schedules by " + metadataKey,
+                () -> restClient
+                        .get()
+                        .uri(builder -> collection(builder)
+                                .queryParam(ScheduleConstants.METADATA_FILTER_PREFIX + metadataKey, "{metadataValue}")
+                                .queryParam("limit", limit)
+                                .queryParam("offset", offset)
+                                .build(metadataValue))
+                        .accept(MediaType.APPLICATION_JSON)
+                        .retrieve()
+                        .body(SCHEDULE_PAGE_TYPE));
     }
 
     public SchedulerScheduleResponse update(String scheduleId, SchedulerScheduleRequest request) {

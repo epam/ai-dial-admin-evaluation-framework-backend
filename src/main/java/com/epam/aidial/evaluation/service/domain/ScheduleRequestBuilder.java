@@ -63,6 +63,7 @@ public class ScheduleRequestBuilder {
                         .payload(Map.of(ScheduleConstants.RUN_CONFIG_PAYLOAD_KEY, runConfig))
                         .timeout(properties.getTimeoutSeconds())
                         .build())
+                .metadata(Map.of(ScheduleConstants.METADATA_SUITE_ID_KEY, suiteId.toString()))
                 .build();
     }
 

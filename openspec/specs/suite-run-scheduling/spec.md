@@ -66,12 +66,20 @@ Status: **Implemented**
 - **THEN** the system attempts to delete the schedule in the scheduler and the request fails
 
 ### Requirement: List and get schedules
-`GET /api/v1/test-suites/{suiteId}/schedules` SHALL return a page of the suite's schedules: the system SHALL page the mapping rows for the suite (`page`, `size` with configured defaults and maximum) and fetch each schedule from the scheduler. A mapped schedule that the scheduler reports as missing (404) or as deleted SHALL be omitted from the page. `GET /api/v1/schedules/{scheduleId}` SHALL return one schedule, or 404 when the scheduler reports it missing or deleted. Both SHALL use the caller's credential.
+`GET /api/v1/test-suites/{suiteId}/schedules` SHALL return a page of the suite's schedules: the system SHALL page the mapping rows for the suite (`page`, `size` with configured defaults and maximum) and read the suite's schedules from the scheduler in bulk, filtered by the `ef_suite_id` metadata the system writes on every create and edit. The list items SHALL NOT carry `runConfig` (the scheduler's list rows have no `properties`). A mapped schedule absent from the bulk read (for example one created before the metadata was written) SHALL be fetched individually. A mapped schedule that the scheduler reports as missing (404) or as deleted SHALL be omitted from the page. `GET /api/v1/schedules/{scheduleId}` SHALL return one schedule, or 404 when the scheduler reports it missing or deleted. Both SHALL use the caller's credential.
 Status: **Implemented**
 
 #### Scenario: Only the suite's schedules
 - **WHEN** mapping rows exist for suites A and B and the caller lists suite A
 - **THEN** only suite A's schedules are returned, with page metadata
+
+#### Scenario: Bulk read
+- **WHEN** the caller lists a suite's schedules
+- **THEN** the scheduler is asked once (per 100 schedules) for the schedules whose `ef_suite_id` metadata equals the suite id, and no per-schedule call is made for schedules it returns
+
+#### Scenario: Schedule without suite metadata
+- **WHEN** a mapped schedule is not returned by the bulk read but still exists in the scheduler
+- **THEN** it is fetched individually and listed (without `runConfig`)
 
 #### Scenario: Unknown suite on list
 - **WHEN** `suiteId` does not exist

@@ -383,6 +383,44 @@ public abstract class TestSuiteScheduleFunctionalTests extends BaseFunctionalTes
     }
 
     @Test
+    @DisplayName("Should list a suite's schedules with one bulk call to the scheduler and without run configuration")
+    void shouldListSchedulesWithOneBulkSchedulerCall() {
+        final String first = create(suiteId, request("First")).getBody().getId();
+        final String second = create(suiteId, request("Second")).getBody().getId();
+        final UUID otherSuite =
+                metaTestDataHelper.createTestSuite("Other Suite").getId();
+        create(otherSuite, request("Elsewhere"));
+        final int getsBefore = scheduler().requests("GET").size();
+
+        final List<TestSuiteScheduleResponseDto> listed =
+                list(suiteId, 0, 20).getBody().getContent();
+
+        assertThat(listed).extracting(TestSuiteScheduleResponseDto::getId).containsExactlyInAnyOrder(first, second);
+        assertThat(listed)
+                .allSatisfy(schedule -> assertThat(schedule.getRunConfig())
+                        .as("the scheduler's list rows carry no run configuration")
+                        .isNull());
+        final List<RecordedRequest> schedulerGets = scheduler()
+                .requests("GET")
+                .subList(getsBefore, scheduler().requests("GET").size());
+        assertThat(schedulerGets).hasSize(1);
+        assertThat(schedulerGets.get(0).query()).contains("metadata__ef_suite_id=" + suiteId);
+    }
+
+    @Test
+    @DisplayName("Should still list a schedule created without suite metadata by fetching it individually")
+    void shouldListScheduleCreatedBeforeMetadataWasWritten() {
+        final String id = create(suiteId, request("Legacy")).getBody().getId();
+        scheduler().clearMetadata(id);
+
+        final List<TestSuiteScheduleResponseDto> listed =
+                list(suiteId, 0, 20).getBody().getContent();
+
+        assertThat(listed).extracting(TestSuiteScheduleResponseDto::getId).containsExactly(id);
+        assertThat(listed.get(0).getRunConfig()).isNull();
+    }
+
+    @Test
     @DisplayName("Should omit from the list a schedule that was removed from the scheduler outside EF")
     void shouldOmitExternallyRemovedScheduleFromList() {
         final String kept = create(suiteId, request("Kept")).getBody().getId();

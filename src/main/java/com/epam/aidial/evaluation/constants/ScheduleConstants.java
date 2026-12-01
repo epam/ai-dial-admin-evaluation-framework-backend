@@ -17,6 +17,15 @@ public final class ScheduleConstants {
      */
     public static final String SCHEDULE_REF_PARAM = "scheduleRef";
 
+    /** Scheduler metadata key holding the id of the suite a schedule runs; lets the scheduler list filter by suite. */
+    public static final String METADATA_SUITE_ID_KEY = "ef_suite_id";
+
+    /** Prefix of the scheduler list's query parameters that filter by a metadata key. */
+    public static final String METADATA_FILTER_PREFIX = "metadata__";
+
+    /** Page size used when reading the scheduler's schedule list. */
+    public static final int SCHEDULE_LIST_PAGE_SIZE = 100;
+
     /** Scheduler fire status of a fire that reached its target; only such a fire can have started an EF run. */
     public static final String FIRE_STATUS_SUCCESS = "success";
 

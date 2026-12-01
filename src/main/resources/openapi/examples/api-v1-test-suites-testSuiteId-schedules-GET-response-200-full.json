@@ -10,16 +10,6 @@
         "dayOfWeek": "mon-fri"
       },
       "timezone": "Europe/Berlin",
-      "runConfig": {
-        "numberOfRuns": 3,
-        "testRunName": "Nightly regression",
-        "execution": {
-          "concurrencyLevel": 4
-        },
-        "retry": {
-          "maxRetries": 2
-        }
-      },
       "paused": false,
       "nextRunTime": 1764122400000,
       "createdBy": "alice",

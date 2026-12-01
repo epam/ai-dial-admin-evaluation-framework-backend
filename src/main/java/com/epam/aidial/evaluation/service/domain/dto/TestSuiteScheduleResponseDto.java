@@ -31,6 +31,9 @@ public class TestSuiteScheduleResponseDto {
     @Schema(example = "Europe/Berlin")
     private String timezone;
 
+    @Schema(
+            description =
+                    "Run configuration of each fire; absent in the list response, present on get, create and edit")
     private RunConfigDto runConfig;
 
     @Schema(

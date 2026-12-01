@@ -41,6 +41,14 @@ class ScheduleRequestBuilderTest {
     }
 
     @Test
+    @DisplayName("shouldTagTheScheduleWithItsSuiteIdInMetadataSoTheSchedulerListCanFilterBySuite")
+    void shouldAddSuiteIdMetadata() {
+        final SchedulerScheduleRequest request = builder.build(SUITE_ID, requestDto("UTC"), "ref-1");
+
+        assertThat(request.getMetadata()).containsExactly(Map.entry("ef_suite_id", SUITE_ID.toString()));
+    }
+
+    @Test
     @DisplayName("shouldRejectRequestWhenCallbackBaseUrlIsNotConfigured")
     void shouldRejectRequestWhenCallbackBaseUrlIsNotConfigured() {
         properties.setCallbackBaseUrl(" ");

@@ -1,6 +1,7 @@
 package com.epam.aidial.evaluation.client.scheduler.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.Map;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -23,4 +24,5 @@ public class SchedulerScheduleRequest {
     private SchedulerTrigger trigger;
     private String timezone;
     private SchedulerScheduleProperties properties;
+    private Map<String, String> metadata;
 }

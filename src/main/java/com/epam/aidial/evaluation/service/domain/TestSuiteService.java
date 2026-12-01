@@ -82,6 +82,7 @@ public class TestSuiteService {
     private final FileService fileService;
     private final Clock clock;
     private final TestSuiteRunService testSuiteRunService;
+    private final TestSuiteScheduleCleanupService scheduleCleanupService;
 
     @Qualifier("metaTransactionManager")
     private final PlatformTransactionManager metaTransactionManager;
@@ -140,6 +141,11 @@ public class TestSuiteService {
     @Transactional(value = "metaTransactionManager", readOnly = true)
     public List<TestSuite> findByIds(Collection<UUID> ids) {
         return testSuiteRepository.findByIds(ids);
+    }
+
+    @Transactional(value = "metaTransactionManager", readOnly = true)
+    public boolean existsById(UUID id) {
+        return testSuiteRepository.existsById(id);
     }
 
     @Transactional(value = "metaTransactionManager", readOnly = true)
@@ -251,6 +257,11 @@ public class TestSuiteService {
 
     public TestSuiteDeleteResponseDto delete(UUID id) {
         log.info("Deleting TestSuite with id: {}", id);
+
+        // Best-effort removal of the suite's schedules from the scheduler BEFORE the transaction, so that a failed
+        // scheduler delete keeps the link row (there is no FK cascade). Failures are logged and never block the suite
+        // deletion.
+        scheduleCleanupService.deleteAllForSuite(id);
 
         UUID cascadedPrivateDatasetId;
         TransactionTemplate txTemplate = new TransactionTemplate(metaTransactionManager);

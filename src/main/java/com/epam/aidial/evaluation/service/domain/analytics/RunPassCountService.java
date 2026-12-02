@@ -3,6 +3,7 @@ package com.epam.aidial.evaluation.service.domain.analytics;
 import com.epam.aidial.evaluation.data.db.analytics.model.LatestComputation;
 import com.epam.aidial.evaluation.data.db.analytics.model.PassCountTotals;
 import com.epam.aidial.evaluation.data.db.analytics.model.RecordedComputation;
+import com.epam.aidial.evaluation.data.db.analytics.model.RunCreatedRange;
 import com.epam.aidial.evaluation.data.db.analytics.model.RunPassCount;
 import com.epam.aidial.evaluation.data.db.analytics.model.WeeklySuiteHealth;
 import com.epam.aidial.evaluation.data.db.analytics.repository.EvalSummaryRepository;
@@ -91,9 +92,13 @@ public class RunPassCountService {
      * One row per suite (its latest recorded run, at its latest computation, without deleted runs), worst pass rate
      * first with undefined rates last, with the total. A null {@code suiteIds} means all suites; an empty collection
      * means none. Joins the caller's analytics transaction.
+     *
+     * @param createdRange when bounded, only suites with a non-deleted run created within it are listed; it decides
+     *     eligibility only, the latest run, order and total are those of each suite's whole history
      */
-    public Page<RunPassCount> getLatestPage(Collection<UUID> suiteIds, PageRequest pageRequest) {
-        return runPassCountRepository.findLatestPage(suiteIds, pageRequest);
+    public Page<RunPassCount> getLatestPage(
+            Collection<UUID> suiteIds, PageRequest pageRequest, RunCreatedRange createdRange) {
+        return runPassCountRepository.findLatestPage(suiteIds, pageRequest, createdRange);
     }
 
     /**

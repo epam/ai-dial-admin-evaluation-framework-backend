@@ -1,6 +1,7 @@
 package com.epam.aidial.evaluation.service.domain.analytics;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.epam.aidial.evaluation.constants.AnalyticsConstants;
+import com.epam.aidial.evaluation.data.db.analytics.model.RunCreatedRange;
 import com.epam.aidial.evaluation.data.db.analytics.model.RunPassCount;
 import com.epam.aidial.evaluation.data.db.model.TestSuite;
 import com.epam.aidial.evaluation.data.db.model.filter.FilterCondition;
@@ -82,7 +84,7 @@ class SuiteRunTrendServiceTest {
     }
 
     private void stubPage(List<RunPassCount> latestRows) {
-        when(runPassCountService.getLatestPage(any(), eq(PAGE_REQUEST)))
+        when(runPassCountService.getLatestPage(any(), eq(PAGE_REQUEST), any()))
                 .thenReturn(Page.of(latestRows, PAGE_REQUEST, latestRows.size()));
     }
 
@@ -98,7 +100,7 @@ class SuiteRunTrendServiceTest {
                 .thenReturn(Map.of(suiteId, List.of(newest, middle, oldest)));
         when(testSuiteService.findByIds(anyCollection())).thenReturn(List.of(suite(suiteId, "S")));
 
-        PageResponseDto<SuiteRunTrendDto> result = service.getTrends(0, 20, null);
+        PageResponseDto<SuiteRunTrendDto> result = service.getTrends(0, 20, null, null, null);
 
         assertThat(result.getTotalElements()).isEqualTo(1);
         SuiteRunTrendDto item = result.getContent().get(0);
@@ -126,7 +128,8 @@ class SuiteRunTrendServiceTest {
         when(testSuiteService.findByIds(anyCollection()))
                 .thenReturn(List.of(suite(emptyLatest, "E"), suite(single, "L")));
 
-        List<SuiteRunTrendDto> content = service.getTrends(0, 20, null).getContent();
+        List<SuiteRunTrendDto> content =
+                service.getTrends(0, 20, null, null, null).getContent();
 
         assertThat(content).extracting(SuiteRunTrendDto::getSuiteName).containsExactly("L", "E");
         SuiteRunTrendDto lone = content.get(0);
@@ -152,7 +155,7 @@ class SuiteRunTrendServiceTest {
                 .thenReturn(Map.of(kept, List.of(keptRow), gone, List.of(goneRow)));
         when(testSuiteService.findByIds(anyCollection())).thenReturn(List.of(suite(kept, "K")));
 
-        PageResponseDto<SuiteRunTrendDto> result = service.getTrends(0, 20, null);
+        PageResponseDto<SuiteRunTrendDto> result = service.getTrends(0, 20, null, null, null);
 
         assertThat(result.getContent()).extracting(SuiteRunTrendDto::getSuiteId).containsExactly(kept);
         assertThat(result.getTotalElements()).isEqualTo(2);
@@ -165,11 +168,12 @@ class SuiteRunTrendServiceTest {
         when(filterParser.parse(any())).thenReturn(parsed);
         when(testSuiteService.findIds(parsed)).thenReturn(List.of());
 
-        PageResponseDto<SuiteRunTrendDto> result = service.getTrends(0, 20, List.of("suiteType eq \"MCP_TOOL\""));
+        PageResponseDto<SuiteRunTrendDto> result =
+                service.getTrends(0, 20, List.of("suiteType eq \"MCP_TOOL\""), null, null);
 
         assertThat(result.getContent()).isEmpty();
         assertThat(result.getTotalElements()).isZero();
-        verify(runPassCountService, never()).getLatestPage(any(), any());
+        verify(runPassCountService, never()).getLatestPage(any(), any(), any());
         verify(testSuiteService, never()).findByIds(any());
     }
 
@@ -180,13 +184,58 @@ class SuiteRunTrendServiceTest {
         List<FilterCondition> parsed = List.of(mock(FilterCondition.class));
         when(filterParser.parse(any())).thenReturn(parsed);
         when(testSuiteService.findIds(parsed)).thenReturn(List.of(id));
-        when(runPassCountService.getLatestPage(eq(List.of(id)), eq(PAGE_REQUEST)))
+        when(runPassCountService.getLatestPage(eq(List.of(id)), eq(PAGE_REQUEST), eq(RunCreatedRange.none())))
                 .thenReturn(Page.empty(PAGE_REQUEST));
 
-        PageResponseDto<SuiteRunTrendDto> result = service.getTrends(0, 20, List.of("f"));
+        PageResponseDto<SuiteRunTrendDto> result = service.getTrends(0, 20, List.of("f"), null, null);
 
         assertThat(result.getContent()).isEmpty();
-        verify(runPassCountService).getLatestPage(List.of(id), PAGE_REQUEST);
+        verify(runPassCountService).getLatestPage(List.of(id), PAGE_REQUEST, RunCreatedRange.none());
         verify(testSuiteService, never()).findByIds(any());
+    }
+
+    @Test
+    @DisplayName("the range goes to the page read only; the trends read stays unrestricted")
+    void rangeRestrictsEligibilityOnly() {
+        UUID suiteId = UUID.randomUUID();
+        RunCreatedRange range = new RunCreatedRange(1_000L, 5_000L);
+        RunPassCount newest = row(suiteId, 9_000, 4, 4);
+        RunPassCount older = row(suiteId, 2_000, 2, 4);
+        when(runPassCountService.getLatestPage(any(), eq(PAGE_REQUEST), eq(range)))
+                .thenReturn(Page.of(List.of(newest), PAGE_REQUEST, 1));
+        when(runPassCountService.getLatestRecordedRuns(anyCollection(), eq(AnalyticsConstants.RUN_TREND_LENGTH)))
+                .thenReturn(Map.of(suiteId, List.of(newest, older)));
+        when(testSuiteService.findByIds(anyCollection())).thenReturn(List.of(suite(suiteId, "S")));
+
+        PageResponseDto<SuiteRunTrendDto> result = service.getTrends(0, 20, null, 1_000L, 5_000L);
+
+        assertThat(result.getContent().get(0).getRuns()).hasSize(2);
+        assertThat(result.getContent().get(0).getLatestPassRate()).isEqualTo(1.0);
+        verify(runPassCountService).getLatestPage(null, PAGE_REQUEST, range);
+        verify(runPassCountService).getLatestRecordedRuns(anyCollection(), eq(AnalyticsConstants.RUN_TREND_LENGTH));
+    }
+
+    @Test
+    @DisplayName("a single open bound is passed through as an open-ended range")
+    void openEndedRange() {
+        when(runPassCountService.getLatestPage(any(), eq(PAGE_REQUEST), eq(new RunCreatedRange(7L, null))))
+                .thenReturn(Page.empty(PAGE_REQUEST));
+
+        PageResponseDto<SuiteRunTrendDto> result = service.getTrends(0, 20, null, 7L, null);
+
+        assertThat(result.getContent()).isEmpty();
+        verify(runPassCountService).getLatestPage(null, PAGE_REQUEST, new RunCreatedRange(7L, null));
+    }
+
+    @Test
+    @DisplayName("from greater than or equal to to is rejected before any read")
+    void invalidRangeRejected() {
+        assertThatThrownBy(() -> service.getTrends(0, 20, null, 5_000L, 5_000L))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.getTrends(0, 20, null, 6_000L, 5_000L))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        verify(filterParser, never()).parse(any());
+        verify(runPassCountService, never()).getLatestPage(any(), any(), any());
     }
 }

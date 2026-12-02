@@ -88,6 +88,9 @@ class TestSuiteServiceTest {
     private Clock clock;
 
     @Mock
+    private TestSuiteScheduleCleanupService scheduleCleanupService;
+
+    @Mock
     private PlatformTransactionManager metaTransactionManager;
 
     @Mock
@@ -128,6 +131,7 @@ class TestSuiteServiceTest {
                 fileService,
                 clock,
                 mock(TestSuiteRunService.class),
+                scheduleCleanupService,
                 metaTransactionManager,
                 sortParser,
                 filterParser,

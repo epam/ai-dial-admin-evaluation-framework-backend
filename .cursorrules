@@ -8,7 +8,7 @@ This is a Spring Boot 3.5.11 backend service for the AI DIAL Admin Evaluation Fr
 
 - **Java**: 25 (LTS)
 - **Framework**: Spring Boot 3.5.11
-- **Build Tool**: Gradle 8.13
+- **Build Tool**: Gradle 9.9.3
 - **Database**: PostgreSQL (JDBC, not JPA)
 - **Migrations**: Flyway
 - **Security**: Spring Security with OIDC/JWT (multi-issuer support)

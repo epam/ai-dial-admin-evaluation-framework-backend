@@ -421,6 +421,7 @@ public abstract class SuiteRunTrendFunctionalTests extends BaseFunctionalTest {
         assertThat(parameterDescription(operation, "filter"))
                 .contains("Format: `field:operator:value`")
                 .contains("| suiteType |");
+        assertThat(parameterRequired(operation, "filter")).isFalse();
         assertThat(parameterDescription(operation, "page")).contains("0-indexed page number");
         assertThat(parameterDescription(operation, "size")).contains("max:");
         assertThat(operation.path("parameters").toString()).doesNotContain("\"name\":\"sort\"");
@@ -576,5 +577,14 @@ public abstract class SuiteRunTrendFunctionalTests extends BaseFunctionalTest {
             }
         }
         return "";
+    }
+
+    private static boolean parameterRequired(JsonNode operation, String name) {
+        for (JsonNode param : operation.path("parameters")) {
+            if (name.equals(param.path("name").asString())) {
+                return param.path("required").asBoolean(false);
+            }
+        }
+        throw new AssertionError("parameter not documented: " + name);
     }
 }

@@ -1,6 +1,7 @@
 package com.epam.aidial.evaluation.service.domain.analytics;
 
 import com.epam.aidial.evaluation.constants.AnalyticsConstants;
+import com.epam.aidial.evaluation.data.db.analytics.model.RunCreatedRange;
 import com.epam.aidial.evaluation.data.db.analytics.model.RunPassCount;
 import com.epam.aidial.evaluation.data.db.model.TestSuite;
 import com.epam.aidial.evaluation.data.db.model.filter.FilterCondition;
@@ -65,15 +66,21 @@ public class SuiteRunTrendService {
 
     /**
      * @param filter raw suite filter expressions (same as the test suite list); null or empty means all suites
+     * @param fromMs inclusive lower bound of a run's creation time, or null for none
+     * @param toMs exclusive upper bound of a run's creation time, or null for none; with either bound only suites
+     *     that have a recorded run created in the range are listed, the trends and ranking stay over all runs
      * @throws FilterValidationException for an invalid filter
+     * @throws IllegalArgumentException when both bounds are given and {@code fromMs >= toMs}
      */
-    public PageResponseDto<SuiteRunTrendDto> getTrends(int page, int size, List<String> filter) {
+    public PageResponseDto<SuiteRunTrendDto> getTrends(
+            int page, int size, List<String> filter, Long fromMs, Long toMs) {
         final PageRequest pageRequest =
                 PageRequest.builder().page(page).size(size).build();
-        return PageResponseMapper.from(getTrendsPage(filter, pageRequest));
+        return PageResponseMapper.from(getTrendsPage(filter, pageRequest, new RunCreatedRange(fromMs, toMs)));
     }
 
-    private Page<SuiteRunTrendDto> getTrendsPage(List<String> filter, PageRequest pageRequest) {
+    private Page<SuiteRunTrendDto> getTrendsPage(
+            List<String> filter, PageRequest pageRequest, RunCreatedRange createdRange) {
         final List<FilterCondition> filters = filterParser.parse(filter != null ? filter : List.of());
         final List<UUID> suiteIds = filters.isEmpty() ? null : testSuiteService.findIds(filters);
         if (suiteIds != null && suiteIds.isEmpty()) {
@@ -81,7 +88,7 @@ public class SuiteRunTrendService {
         }
 
         final AnalyticsPage analyticsPage =
-                analyticsTransactionTemplate.execute(status -> readAnalytics(suiteIds, pageRequest));
+                analyticsTransactionTemplate.execute(status -> readAnalytics(suiteIds, pageRequest, createdRange));
 
         final List<UUID> pageSuiteIds = analyticsPage.page().getContent().stream()
                 .map(RunPassCount::getTestSuiteId)
@@ -108,8 +115,8 @@ public class SuiteRunTrendService {
                 .build();
     }
 
-    private AnalyticsPage readAnalytics(List<UUID> suiteIds, PageRequest pageRequest) {
-        final Page<RunPassCount> page = runPassCountService.getLatestPage(suiteIds, pageRequest);
+    private AnalyticsPage readAnalytics(List<UUID> suiteIds, PageRequest pageRequest, RunCreatedRange createdRange) {
+        final Page<RunPassCount> page = runPassCountService.getLatestPage(suiteIds, pageRequest, createdRange);
         final List<UUID> pageSuiteIds =
                 page.getContent().stream().map(RunPassCount::getTestSuiteId).toList();
         final Map<UUID, List<RunPassCount>> trends = pageSuiteIds.isEmpty()

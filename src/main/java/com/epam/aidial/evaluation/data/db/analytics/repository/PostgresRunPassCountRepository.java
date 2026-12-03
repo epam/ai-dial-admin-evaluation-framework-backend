@@ -8,8 +8,10 @@ import com.epam.aidial.evaluation.constants.AnalyticsConstants;
 import com.epam.aidial.evaluation.data.db.analytics.mapper.RunPassCountRecordMapper;
 import com.epam.aidial.evaluation.data.db.analytics.model.PassCountTotals;
 import com.epam.aidial.evaluation.data.db.analytics.model.RecordedComputation;
+import com.epam.aidial.evaluation.data.db.analytics.model.RunCreatedRange;
 import com.epam.aidial.evaluation.data.db.analytics.model.RunPassCount;
 import com.epam.aidial.evaluation.data.db.analytics.model.WeeklySuiteHealth;
+import com.epam.aidial.evaluation.data.db.jooq.analytics.tables.RunPassCounts;
 import com.epam.aidial.evaluation.data.db.model.pagination.Page;
 import com.epam.aidial.evaluation.data.db.model.pagination.PageRequest;
 import com.epam.aidial.evaluation.runner.config.logging.LogExecution;
@@ -57,6 +59,7 @@ public class PostgresRunPassCountRepository implements RunPassCountRepository {
     private static final String TOTAL_ELEMENTS = "total_elements";
     private static final String SUITES_ALIAS = "s";
     private static final String LATEST_ALIAS = "l";
+    private static final String IN_RANGE_ALIAS = "rr";
     private static final String TEST_SUITE_ID_COLUMN = "test_suite_id";
     private static final String SKIP_SCAN_CTE = "suite_skip_scan";
     private static final Table<?> SKIP_SCAN_CTE_TABLE = DSL.table(DSL.name(SKIP_SCAN_CTE));
@@ -190,11 +193,13 @@ public class PostgresRunPassCountRepository implements RunPassCountRepository {
     }
 
     @Override
-    public Page<RunPassCount> findLatestPage(Collection<UUID> suiteIds, PageRequest pageRequest) {
+    public Page<RunPassCount> findLatestPage(
+            Collection<UUID> suiteIds, PageRequest pageRequest, RunCreatedRange range) {
         if (suiteIds != null && suiteIds.isEmpty()) {
             return Page.empty(pageRequest);
         }
-        final Table<?> suites = suiteIds == null ? allSuites() : unnestedSuites(suiteIds);
+        final Table<?> candidates = suiteIds == null ? allSuites() : unnestedSuites(suiteIds);
+        final Table<?> suites = withRunCreatedIn(candidates, range);
         final Table<?> latest = latestRunsLateral(suites, 1, false);
 
         final Field<Integer> passed = latest.field(RUN_PASS_COUNTS.PASSED_COUNT);
@@ -218,6 +223,31 @@ public class PostgresRunPassCountRepository implements RunPassCountRepository {
         final List<RunPassCount> content =
                 rows.stream().map(r -> recordMapper.map(r, latest)).toList();
         return Page.of(content, pageRequest, totalOf(rows, totalElements, suites, latest, pageRequest));
+    }
+
+    /**
+     * Keeps the suites that have at least one non-deleted run created within the range, by an index-backed
+     * {@code EXISTS} on {@code (test_suite_id, run_created_at_ms)}. Eligibility only: the latest-run lateral still
+     * reads the suite's whole history. An unbounded range returns the suites unchanged.
+     */
+    private Table<?> withRunCreatedIn(Table<?> suites, RunCreatedRange range) {
+        if (range.isUnbounded()) {
+            return suites;
+        }
+        final Field<String> suiteColumn = suites.field(TEST_SUITE_ID_COLUMN, String.class);
+        final RunPassCounts inRange = RUN_PASS_COUNTS.as(IN_RANGE_ALIAS);
+        Condition runInRange =
+                inRange.TEST_SUITE_ID.eq(suiteColumn).and(RunDeletionFilter.notDeleted(inRange.TEST_SUITE_RUN_ID));
+        if (range.fromMs() != null) {
+            runInRange = runInRange.and(inRange.RUN_CREATED_AT_MS.ge(range.fromMs()));
+        }
+        if (range.toMs() != null) {
+            runInRange = runInRange.and(inRange.RUN_CREATED_AT_MS.lt(range.toMs()));
+        }
+        return dsl.select(suiteColumn)
+                .from(suites)
+                .whereExists(dsl.selectOne().from(inRange).where(runInRange))
+                .asTable(SUITES_ALIAS);
     }
 
     /**

@@ -395,7 +395,8 @@ public abstract class SuiteRunTrendFunctionalTests extends BaseFunctionalTest {
     }
 
     @Test
-    @DisplayName("OpenAPI spec carries the run-trends examples and described page, size and filter parameters")
+    @DisplayName(
+            "OpenAPI spec carries the run-trends examples and described page, size, filter, from and to parameters")
     void openApiSpecCarriesExamples() {
         ResponseEntity<String> apiDocs = restTemplate.getForEntity(baseUrl() + "/v3/api-docs", String.class);
         assertThat(apiDocs.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -420,9 +421,153 @@ public abstract class SuiteRunTrendFunctionalTests extends BaseFunctionalTest {
         assertThat(parameterDescription(operation, "filter"))
                 .contains("Format: `field:operator:value`")
                 .contains("| suiteType |");
+        assertThat(parameterRequired(operation, "filter")).isFalse();
         assertThat(parameterDescription(operation, "page")).contains("0-indexed page number");
         assertThat(parameterDescription(operation, "size")).contains("max:");
         assertThat(operation.path("parameters").toString()).doesNotContain("\"name\":\"sort\"");
+        assertThat(parameterDescription(operation, "from")).contains("epoch milliseconds, inclusive");
+        assertThat(parameterDescription(operation, "to")).contains("epoch milliseconds, exclusive");
+    }
+
+    @Test
+    @DisplayName("a negative from or to, and from not before to, are rejected with 400")
+    void invalidRangeRejected() {
+        assertThat(status("?page=0&size=10&from=-1")).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(status("?page=0&size=10&to=-1")).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(status("?page=0&size=10&from=5000&to=5000")).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(status("?page=0&size=10&from=6000&to=5000")).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    @DisplayName("range: a suite with one run in range keeps its 10 latest runs and rates over its whole history")
+    void rangeKeepsFullTrend() {
+        UUID suite = newSuite("range-trend");
+        for (int i = 1; i <= 11; i++) {
+            seedRun(suite, i * 1_000L, 1, 2);
+        }
+        seedRun(suite, 20_000, 3, 4);
+
+        JsonNode item =
+                get("?page=0&size=100&from=5000&to=6000").path("content").get(0);
+
+        assertThat(item.path("suiteId").asString()).isEqualTo(suite.toString());
+        assertThat(item.path("runs")).hasSize(10);
+        assertThat(item.path("runs").get(9).path("createdAt").asLong()).isEqualTo(20_000L);
+        assertThat(item.path("latestPassRate").asDouble()).isEqualTo(0.75);
+        assertThat(item.path("previousPassRate").asDouble()).isEqualTo(0.5);
+        assertThat(item.path("delta").asDouble()).isEqualTo(0.25);
+    }
+
+    @Test
+    @DisplayName("range: suites without a run in it are excluded; ranking ignores the range; the total counts"
+            + " qualifying suites only")
+    void rangeSelectsSuitesButNotRanking() {
+        UUID worstOutsideLatest = newSuite("worst");
+        UUID best = newSuite("best");
+        UUID middle = newSuite("middle");
+        UUID idle = newSuite("idle");
+        seedRun(worstOutsideLatest, 5_000, 1, 10);
+        seedRun(worstOutsideLatest, 9_000, 1, 10);
+        seedRun(best, 5_000, 10, 10);
+        seedRun(middle, 5_500, 5, 10);
+        seedRun(idle, 1_000, 0, 10);
+
+        JsonNode page = get("?page=0&size=100&from=5000&to=6000");
+
+        assertThat(suiteIds(page)).containsExactly(worstOutsideLatest.toString(), middle.toString(), best.toString());
+        assertThat(page.path("totalElements").asLong()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("range: paging counts qualifying suites only, with the same total on every page")
+    void rangePagingTotals() {
+        for (int i = 0; i < 3; i++) {
+            seedRun(newSuite("in-" + i), 5_000, i, 10);
+        }
+        seedRun(newSuite("out-a"), 1_000, 0, 10);
+        seedRun(newSuite("out-b"), 9_000, 0, 10);
+
+        JsonNode first = get("?page=0&size=2&from=5000&to=6000");
+        JsonNode second = get("?page=1&size=2&from=5000&to=6000");
+        JsonNode beyond = get("?page=2&size=2&from=5000&to=6000");
+
+        assertThat(first.path("content")).hasSize(2);
+        assertThat(second.path("content")).hasSize(1);
+        assertThat(beyond.path("content")).isEmpty();
+        assertThat(first.path("totalElements").asLong()).isEqualTo(3);
+        assertThat(second.path("totalElements").asLong()).isEqualTo(3);
+        assertThat(beyond.path("totalElements").asLong()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("range: from is inclusive, to is exclusive, and either bound may be omitted")
+    void rangeBounds() {
+        UUID atFrom = newSuite("at-from");
+        UUID atTo = newSuite("at-to");
+        seedRun(atFrom, 4_000, 1, 2);
+        seedRun(atTo, 6_000, 1, 2);
+
+        assertThat(suiteIds(get("?page=0&size=100&from=4000&to=6000"))).containsExactly(atFrom.toString());
+        assertThat(suiteIds(get("?page=0&size=100&from=6000"))).containsExactly(atTo.toString());
+        assertThat(suiteIds(get("?page=0&size=100&to=6000"))).containsExactly(atFrom.toString());
+        assertThat(suiteIds(get("?page=0&size=100&from=4000")))
+                .containsExactlyInAnyOrder(atFrom.toString(), atTo.toString());
+    }
+
+    @Test
+    @DisplayName("range: a deleted run in the range does not make its suite eligible")
+    void rangeIgnoresDeletedRuns() {
+        UUID suite = newSuite("range-deleted");
+        seedRun(suite, 1_000, 1, 2);
+        runDeletionService.markDeleted(List.of(seedRun(suite, 5_000, 1, 2)));
+
+        JsonNode page = get("?page=0&size=100&from=4000&to=6000");
+
+        assertThat(page.path("content")).isEmpty();
+        assertThat(page.path("totalElements").asLong()).isZero();
+    }
+
+    @Test
+    @DisplayName("range combined with a filter: only filter-matching suites with a run in range are listed")
+    void rangeWithFilter() {
+        String matchingName = "range-filter-" + UUID.randomUUID();
+        UUID matching = metaTestDataHelper.createTestSuite(matchingName).getId();
+        UUID other = newSuite("range-filter-other");
+        seedRun(matching, 5_000, 1, 2);
+        seedRun(other, 5_000, 1, 2);
+
+        JsonNode inRange = get("?page=0&size=100&from=4000&to=6000&filter=name:eq:" + matchingName);
+        JsonNode outOfRange = get("?page=0&size=100&from=7000&to=8000&filter=name:eq:" + matchingName);
+
+        assertThat(suiteIds(inRange)).containsExactly(matching.toString());
+        assertThat(inRange.path("totalElements").asLong()).isEqualTo(1);
+        assertThat(outOfRange.path("content")).isEmpty();
+        assertThat(outOfRange.path("totalElements").asLong()).isZero();
+    }
+
+    @Test
+    @DisplayName("no range: every suite with a recorded run is listed, as before")
+    void noRangeUnchanged() {
+        UUID early = newSuite("no-range-early");
+        UUID late = newSuite("no-range-late");
+        seedRun(early, 1_000, 1, 2);
+        seedRun(late, 9_000_000_000L, 1, 2);
+
+        JsonNode page = get("?page=0&size=100");
+
+        assertThat(suiteIds(page)).containsExactlyInAnyOrder(early.toString(), late.toString());
+        assertThat(page.path("totalElements").asLong()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("range matching no suite returns an empty page with total 0")
+    void rangeMatchesNothing() {
+        seedRun(newSuite("range-none"), 1_000, 1, 2);
+
+        JsonNode page = get("?page=0&size=100&from=5000&to=6000");
+
+        assertThat(page.path("content")).isEmpty();
+        assertThat(page.path("totalElements").asLong()).isZero();
     }
 
     private static String parameterDescription(JsonNode operation, String name) {
@@ -432,5 +577,14 @@ public abstract class SuiteRunTrendFunctionalTests extends BaseFunctionalTest {
             }
         }
         return "";
+    }
+
+    private static boolean parameterRequired(JsonNode operation, String name) {
+        for (JsonNode param : operation.path("parameters")) {
+            if (name.equals(param.path("name").asString())) {
+                return param.path("required").asBoolean(false);
+            }
+        }
+        throw new AssertionError("parameter not documented: " + name);
     }
 }

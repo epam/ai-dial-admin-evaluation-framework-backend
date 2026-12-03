@@ -2,6 +2,7 @@ package com.epam.aidial.evaluation.data.db.analytics.repository;
 
 import com.epam.aidial.evaluation.data.db.analytics.model.PassCountTotals;
 import com.epam.aidial.evaluation.data.db.analytics.model.RecordedComputation;
+import com.epam.aidial.evaluation.data.db.analytics.model.RunCreatedRange;
 import com.epam.aidial.evaluation.data.db.analytics.model.RunPassCount;
 import com.epam.aidial.evaluation.data.db.analytics.model.WeeklySuiteHealth;
 import com.epam.aidial.evaluation.data.db.model.pagination.Page;
@@ -48,8 +49,11 @@ public interface RunPassCountRepository {
     /**
      * One row per suite (its latest run), sorted by pass rate ascending with undefined rates last, then newest
      * run first, then suite id. A null {@code suiteIds} means all suites; an empty collection means none.
+     * Only suites that have at least one non-deleted run created within {@code range} are listed; the range decides
+     * eligibility only: each listed suite's latest run, the order and the total are those of its whole history, and
+     * the total counts eligible suites only. An unbounded range lists every suite.
      */
-    Page<RunPassCount> findLatestPage(Collection<UUID> suiteIds, PageRequest pageRequest);
+    Page<RunPassCount> findLatestPage(Collection<UUID> suiteIds, PageRequest pageRequest, RunCreatedRange range);
 
     /**
      * Per week of {@code [startMs, endMs)} (index {@code (run_created_at_ms - startMs) / WEEK_MS}), the suites whose

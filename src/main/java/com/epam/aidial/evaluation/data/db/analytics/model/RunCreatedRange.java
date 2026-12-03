@@ -8,6 +8,12 @@ public record RunCreatedRange(Long fromMs, Long toMs) {
 
     private static final RunCreatedRange NONE = new RunCreatedRange(null, null);
 
+    public RunCreatedRange {
+        if (fromMs != null && toMs != null && fromMs >= toMs) {
+            throw new IllegalArgumentException("'from' must be less than 'to' (from=" + fromMs + ", to=" + toMs + ")");
+        }
+    }
+
     public static RunCreatedRange none() {
         return NONE;
     }

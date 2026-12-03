@@ -74,9 +74,6 @@ public class SuiteRunTrendService {
      */
     public PageResponseDto<SuiteRunTrendDto> getTrends(
             int page, int size, List<String> filter, Long fromMs, Long toMs) {
-        if (fromMs != null && toMs != null && fromMs >= toMs) {
-            throw new IllegalArgumentException("'from' must be less than 'to' (from=" + fromMs + ", to=" + toMs + ")");
-        }
         final PageRequest pageRequest =
                 PageRequest.builder().page(page).size(size).build();
         return PageResponseMapper.from(getTrendsPage(filter, pageRequest, new RunCreatedRange(fromMs, toMs)));

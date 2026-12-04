@@ -16,8 +16,13 @@ The wrapper name is matched **ignoring case** (`QueryFunctionNames.isCaseNormali
 
 ## Arithmetic
 
-`add`/`multiply` (n-ary, ≥1 arg, left-folded) and `subtract`/`divide` (binary only, exactly 2 args) are further `BigDecimal`-cast `Field` arithmetic built-ins in the same catalog.
+`add`/`multiply` (n-ary, ≥1 arg, left-folded) and `subtract`/`divide` (binary only, exactly 2 args) are further `BigDecimal`-cast `Field` arithmetic built-ins in the same catalog. `coalesce(value, default)` and `nullif(a, b)` (exactly 2 args each, `BigDecimal`-cast; `nullif` yields `NULL` when `a = b`, used to guard a divisor against zero) round out the null-handling helpers; `OverallScoreDefinitionResolver` builds its presence-based denominator (`Mean` and `WeightedMean`, at every scope) from `count`, `nullif`, `divide` and `coalesce`.
 
 ## No `mean`/`weighted_mean` function
 
-There is deliberately **no** `mean`/`weighted_mean` DSL function — a suite's `overallScore` mean/weighted-mean composition (`divide(add(coalesce(avg(f1), 0), coalesce(avg(f2), 0), ...), n)` / `divide(add(multiply(w1, coalesce(avg(m1), 0)), ...), add(w1, ...))`) is built server-side by `OverallScoreDefinitionResolver` from these primitives, using the general-purpose `coalesce(value, default)` built-in (`DSL.coalesce`) to turn a missing metric's `NULL` average into `0` for that term (see [Typed `OverallScoreDefinition`](overall-score-definition.md)), never expressed as DSL JSON by a caller.
+There is deliberately **no** `mean`/`weighted_mean` DSL function — a suite's `overallScore` mean/weighted-mean composition is built server-side by `OverallScoreDefinitionResolver` from these primitives (see [Typed `OverallScoreDefinition`](overall-score-definition.md)), never expressed as DSL JSON by a caller:
+
+- `Mean` = `divide(add(coalesce(avg_k, 0), ...), nullif(add(present(k), ...), 0))`
+- `WeightedMean` = `divide(add(multiply(w_k, coalesce(avg_k, 0)), ...), nullif(add(multiply(w_k, present(k)), ...), 0))`
+
+where `avg_k` is `avg(metric_scores::k::avg)` and `present(k)` = `coalesce(divide(count(F), nullif(count(F), 0)), 0)` (`1` when metric `k` has data in the grouped scope, else `0`). The general-purpose `coalesce(value, default)` (`DSL.coalesce`) only turns a failed or no-data average (`NULL`) into `0` for that metric's numerator term. A metric that is absent (e.g. skipped by its `condition`) drops out of the denominator through `present(k)`, so it is excluded rather than counted as `0`; a failed metric (explicit null leaf) is still present and counts as `0`. When no metric has data the denominator is `NULL` and the result is `NULL`.

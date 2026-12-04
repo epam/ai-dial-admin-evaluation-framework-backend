@@ -499,6 +499,31 @@ class EvalSummaryQueryRenderTest {
     }
 
     @Test
+    @DisplayName("renders nullif(a, b) as a binary NULLIF")
+    void rendersNullifOverTwoArguments() {
+        StructuredQuery query = aggregateSelecting(new FnExpr(
+                "nullif",
+                false,
+                List.of(
+                        new FnExpr("count", false, List.of(new FieldExpr("metric::Ragas Answer Relevancy::score"))),
+                        new ValueExpr(ValueType.DECIMAL, "0"))));
+
+        String sql = render(query);
+        assertThat(sql).contains("nullif(").contains("count(").contains("\"value\"");
+    }
+
+    @Test
+    @DisplayName("rejects nullif with a non-binary arity")
+    void rejectsNullifWrongArity() {
+        StructuredQuery query =
+                aggregateSelecting(new FnExpr("nullif", false, List.of(new ValueExpr(ValueType.DECIMAL, "1.0"))));
+
+        assertThatThrownBy(() -> render(query))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("exactly two arguments");
+    }
+
+    @Test
     @DisplayName("renders a weighted-mean composition (divide/add/multiply nested over per-metric averages)")
     void rendersWeightedMeanComposition() {
         FnExpr avgRagas = new FnExpr("avg", false, List.of(new FieldExpr("metric::Ragas Answer Relevancy::score")));

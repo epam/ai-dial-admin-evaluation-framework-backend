@@ -64,7 +64,7 @@ Status: **Implemented**
 - **THEN** the metric runs only on the final turn of the final request
 
 ### Requirement: Runtime condition outcome
-At runtime the condition SHALL map to one of three outcomes: clean boolean true → the metric runs; clean boolean false → the metric is skipped and omitted entirely (no `metricValues`/`metricInfos` entry); any other outcome (thrown, non-boolean, or null) → the metric is skipped but surfaced as a metric-level error (`metricError::<name>`), and the result row's execution status stays SUCCESS. Conditions are only evaluated on SUCCESS result rows.
+At runtime the condition SHALL map to one of three outcomes: clean boolean true → the metric runs; clean boolean false → the metric is skipped and omitted entirely (no `metricValues`/`metricInfos` entry); any other outcome (thrown, non-boolean, or null) → the metric is skipped but surfaced as a metric-level error (`metricError::<name>`), and the result row's execution status stays SUCCESS. Conditions are only evaluated on SUCCESS result rows. A metric omitted because its condition was false (or errored) is **absent** for scoring purposes — excluded from the test-case score and run-level `overall` rather than counted as `0` (see `eval-summary-scoring`).
 Status: **Implemented**
 
 #### Scenario: False omits the metric
@@ -74,20 +74,6 @@ Status: **Implemented**
 #### Scenario: Broken condition surfaces as a metric error without failing the row
 - **WHEN** a condition throws or returns a non-boolean
 - **THEN** the metric is skipped, a `metricError::<name>` entry is recorded, and the result row stays SUCCESS
-
-### Requirement: Skipped metrics are excluded from the test-case score and the run-level overall
-A metric omitted from results because its `condition` evaluated to `false` (or errored) SHALL NOT count as `0` in a `Mean`/`WeightedMean` score: it SHALL be excluded from both numerator and denominator, both in the per-test-case score (a metric skipped on every row of a test case, see `eval-summary-scoring`) and in the run-level `overall` (a metric skipped for every test case of the run, see `metric-score-statistics`). This is distinct from a metric that ran and failed (explicit null value), which still counts as `0`.
-Status: **Implemented**
-
-#### Scenario: Condition-skipped metric does not lower the test case score
-- **WHEN** a suite has three metrics, one scoring `1.0`, one failing with a null value, and one whose `condition` is `false` for a test case
-- **THEN** that test case's `Mean` score is `0.5`, not `0.333`
-
-#### Scenario: Condition-skipped metric does not lower the run overall
-- **WHEN** the same three metrics run on a suite whose third metric's `condition` is `false` for every test case (single-turn or multi-turn)
-- **THEN** the run's `Mean`/`WeightedMean` `overall` is `0.5`, not `0.333`
-
-Implementation notes: `OverallScoreDefinitionResolver` (presence-based denominator), used by `TestCaseScoreComputer` and `MetricScoreComputationExecutor`.
 
 ## Implementation Notes
 - `service.domain.ConditionExpressionEvaluator` (validate + evaluate), carrier `ConditionContext`, result `ConditionDecision`

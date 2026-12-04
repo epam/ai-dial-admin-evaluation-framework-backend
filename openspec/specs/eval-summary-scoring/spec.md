@@ -69,21 +69,18 @@ The system SHALL compute the score **per test case**, not per row: every `EvalSu
 the same test case (in the same computation) SHALL receive one, identical score. For `Mean` or
 `WeightedMean`, the system SHALL build the query directly against the `test_case_metric_scores` entity
 (see `test-case-metric-score-aggregation`) — `avg(metric_scores::<name>::avg)` per configured metric,
-composed into the run-level `overall` formula (see `metric-score-statistics`) — then
+composed the same way as the run-level `overall` (see `metric-score-statistics`) — then
 graft `test_case_id IN (:ids)`/`GROUP BY test_case_id` onto it, but **only for the test cases whose
 per-test-case `execution_status` aggregate (see the dedicated requirement above) is `SUCCESS`** —
 turning it into one value per (non-failed) test case.
 
-A metric **absent** from a test case's aggregated data entirely (never dispatched, or skipped because its
-`condition` was `false` or errored on every row — see `conditional-metric-execution`) SHALL be excluded from
-the per-test-case score: it SHALL contribute neither to the numerator nor to the denominator (for
-`WeightedMean`, its weight is likewise excluded from the weight sum). A metric whose aggregated data exists
-— including one whose only samples are explicit JSON `null` (failed, counted as `0` by
-`test-case-metric-score-aggregation`) — SHALL count normally. A metric that fired on only some of the test
-case's rows is not affected, since its aggregated `avg` is computed over just the rows it fired on. When no
-configured metric has aggregated data for the test case, the score SHALL be `null` (never a division error).
-The run-level `overall` follows the same rule (see
-`metric-score-statistics`).
+The score handles absent and failed metrics as follows (the single statement of this rule; the run-level
+`overall` applies it at run scope, see `metric-score-statistics`):
+
+- A metric **absent** from the test case's aggregated data (as defined in `test-case-metric-score-aggregation`) SHALL be excluded from the score: it contributes to neither numerator nor denominator, and for `WeightedMean` its weight is also excluded from the weight sum.
+- A **failed** metric (only explicit-`null` samples, which that spec counts as `0`) SHALL count as `0`.
+- A metric present on only some of the test case's rows is unaffected: its aggregated `avg` is computed over just the rows where it is present.
+- When every configured metric is absent, the score SHALL be `null` (never a division error).
 
 This SHALL be issued as one SQL query per chunk of test cases (not one query per row or per test case),
 scoped only to that chunk's `SUCCESS`-aggregate test cases, after the last Phase-2 flush has written all
@@ -95,9 +92,6 @@ aggregate is `FAILED`, `score` SHALL be `null` for every row of that test case r
 effective per-row definition is configured.
 Status: **Implemented**
 
-Implementation notes: `OverallScoreDefinitionResolver` (presence-based denominator, shared with the run-level
-`overall`; invoked by `TestCaseScoreComputer`), `BuiltInQueryFunctions` (`nullif`).
-
 #### Scenario: One query per chunk, not per row or per test case
 - **WHEN** a run's `EvalSummary` rows span M distinct test cases (M no larger than the batch size), for a suite with an effective per-row `Mean`/`WeightedMean` definition, and all M test cases have a `SUCCESS` execution-status aggregate
 - **THEN** exactly one additional SQL query SHALL be issued against `test_case_metric_scores` to compute scores for all M test cases
@@ -107,20 +101,16 @@ Implementation notes: `OverallScoreDefinitionResolver` (presence-based denominat
 - **THEN** every one of that test case's rows SHALL receive the identical `score`, computed once from the test case's aggregated per-metric `avg` values in `test_case_metric_scores`
 
 #### Scenario: A condition-skipped metric is excluded from the Mean score
-- **WHEN** a suite's effective per-row definition is `Mean` with three metrics, and for a given test case one metric aggregates to `1.0`, one metric's only sample is an explicit `null` (failed), and one metric was skipped by its `condition` on every row (absent from `metric_scores`), and the test case's execution-status aggregate is `SUCCESS`
+- **WHEN** a suite's effective per-row definition is `Mean` with three metrics, and for a given test case one metric aggregates to `1.0`, one metric failed (its only sample is an explicit `null`), and one metric is absent from `metric_scores` because its `condition` skipped it on every row, and the test case's execution-status aggregate is `SUCCESS`
 - **THEN** the test case's `score` SHALL be `0.5` (`(1.0 + 0) / 2`), not `0.333`
 
 #### Scenario: A condition-skipped metric is excluded from the WeightedMean score
-- **WHEN** a suite's effective per-row definition is `WeightedMean` with weights `1`, `1`, `1` over the same three metrics and data as the Mean scenario above
-- **THEN** the test case's `score` SHALL be `0.5`, with the skipped metric's weight excluded from the weight sum
+- **WHEN** a suite's effective per-row definition is `WeightedMean` with weights `2`, `1`, `1` over the same three metrics and data as the Mean scenario above, in the order aggregates-to-`1.0`, failed (explicit null), absent (condition-skipped)
+- **THEN** the test case's `score` SHALL be `2/3` (`(2×1.0 + 1×0) / (2 + 1)`), with the absent metric's weight excluded from the weight sum (not `0.5`, which including it would give: `(2×1.0 + 1×0) / 4`)
 
-#### Scenario: A failed (null) metric still counts as zero
-- **WHEN** a metric's only samples for a test case are explicit JSON `null` values and the test case is `SUCCESS`
-- **THEN** that metric SHALL still be counted in numerator (as `0`) and denominator of the test case's score
-
-#### Scenario: Every metric absent yields a null score
-- **WHEN** a `SUCCESS` test case's `metric_scores` contains none of the configured metrics
-- **THEN** its `score` and `passed` SHALL be `null` and the computation SHALL NOT fail
+#### Scenario: Aggregated row holding none of the definition's metrics yields a null score
+- **WHEN** a `SUCCESS` test case has a `test_case_metric_scores_aggregated` row (at least one numeric sample for some metric) whose `metric_scores` contains none of the metrics the effective score definition references
+- **THEN** its `test_case_eval_scores` row SHALL be written with `score` and `passed` `null` and the computation SHALL NOT fail; this differs from the zero-numeric-samples `SUCCESS` case above, where no aggregated row exists and so no `test_case_eval_scores` row is written
 
 #### Scenario: No effective score definition configured
 - **WHEN** the suite's snapshotted `testCaseOverallScore` and `overallScore` are both absent
@@ -195,6 +185,7 @@ Status: **Implemented**
 - **THEN** that test case does not appear in any count
 
 ## Implementation Notes
+- `OverallScoreDefinitionResolver` (presence-based denominator, shared with the run-level `overall`; invoked by `TestCaseScoreComputer`) and `BuiltInQueryFunctions` (`nullif`) implement the absent-metric exclusion.
 - New component: `TestCaseScoreComputer` (`com.epam.aidial.evaluation.query.service.metricscore`), a sibling of `OverallScoreDefinitionResolver` and `FilteredMetricScoreAggregator` (not an extension of the latter — that component's contract is scoped to read-only what-if recomputation, not persistence). It has no `CustomFunction` support — `Mean`/`WeightedMean` are the only reachable branches given `testCaseOverallScore`'s validation restriction; the sealed switch's `CustomFunction` case is a defensive, logged no-op.
 - `OverallScoreDefinitionResolver` builds the `Mean`/`WeightedMean` query directly against `test_case_metric_scores` (no separate combiner class, no rewrite step — see `test-case-metric-score-aggregation`); `TestCaseScoreComputer` only grafts `test_case_id`/`GROUP BY` onto the already-correctly-targeted query.
 - `TestCaseExecutionStatusAggregator` (`com.epam.aidial.evaluation.query.service.metricscore`, a sibling of `TestCaseMetricScoreAggregator`) computes the per-test-case `execution_status` aggregate by querying `test_case_eval_summaries` directly (`GROUP BY test_case_id`, `bool_or(execution_status <> 'SUCCESS')`) — independent of `test_case_metric_scores_aggregated`, since that table's `jsonb_each`-driven aggregation never sees a row with empty `metric_values`. Invoked from `InProcessMetricEvaluationExecutor.writeTestCaseScores` before `TestCaseScoreComputer`, so the SUCCESS/FAILED split is known before the score query is built.

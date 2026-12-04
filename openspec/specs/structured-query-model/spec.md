@@ -263,6 +263,8 @@ rejected at startup. The catalog is:
 | `multiply` | arithmetic | `multiply(e1, e2, ...)` (n-ary, ≥1 arg) | numeric |
 | `subtract` | arithmetic | `subtract(a, b)` (exactly 2 args) | numeric |
 | `divide` | arithmetic | `divide(a, b)` (exactly 2 args) | numeric |
+| `coalesce` | arithmetic | `coalesce(a, b)` (exactly 2 args) | numeric |
+| `nullif` | arithmetic | `nullif(a, b)` (exactly 2 args) | numeric (or null when `a = b`) |
 For `percentile_cont`/`percentile_disc`, `fraction` SHALL be a decimal literal in the closed interval
 `[0, 1]` and `column` SHALL be any resolvable field expression; the call SHALL be evaluated as an
 ordered-set aggregate over `column`. Ordered-set aggregates SHALL be used in aggregate mode (the
@@ -274,14 +276,15 @@ delegate the rank-sum computation to a database-side stored function, returning 
 rows contain only one class (no positive/negative pair exists to rank). `add` and `multiply` SHALL
 accept one or more arguments and combine them left-to-right (`e1 op e2 op ... op en`); `subtract` and
 `divide` SHALL accept exactly two arguments (`a - b` and `a / b` respectively) and SHALL be rejected
-with HTTP 400 for any other arity. All four arithmetic functions operate on already-resolved numeric
-expressions (e.g. the result of an `avg(...)` aggregate call) — combining multiple per-metric
-aggregates into a single suite `overall` score (a plain mean of several metrics, `divide(add(avg(m1),
-avg(m2), ...), n)`, or a weighted mean `Σ(wᵢ×mᵢ)/Σwᵢ` expressed as `divide(add(multiply(w1, m1),
-multiply(w2, m2), ...), add(w1, w2, ...))`) is composed from these primitives rather than a dedicated
-`mean`/`weighted_mean` function. This composition is performed server-side by the `metric-score-statistics`
-capability's `OverallScoreDefinitionResolver` — a caller of this DSL never has to build that composition
-by hand (see `metric-score-statistics`'s "Overall score" requirement).
+with HTTP 400 for any other arity. `coalesce(a, b)` SHALL return `a` unless it is SQL `NULL`, otherwise
+`b`; `nullif(a, b)` SHALL return SQL `NULL` when `a = b`, otherwise `a` (used to guard a divisor against
+zero); both take exactly two numeric arguments and SHALL be rejected with HTTP 400 for any other
+arity. All arithmetic functions operate on already-resolved numeric
+expressions (e.g. the result of an `avg(...)` aggregate call). Combining per-metric aggregates into a
+suite `overall` score is composed from these primitives rather than a dedicated `mean`/`weighted_mean`
+function, and is performed server-side by the `metric-score-statistics` capability's
+`OverallScoreDefinitionResolver` — a caller of this DSL never has to build that composition by hand
+(see `metric-score-statistics`'s "Overall score" requirement for the formula).
 Status: **Implemented**
 
 #### Scenario: Catalog function resolves
@@ -343,6 +346,15 @@ Status: **Implemented**
 #### Scenario: `subtract`/`divide` reject non-binary arity
 - **WHEN** a query calls `subtract` or `divide` with a number of arguments other than two
 - **THEN** the query is rejected with HTTP 400
+
+#### Scenario: `coalesce`/`nullif` reject non-binary arity
+- **WHEN** a query calls `coalesce` or `nullif` with a number of arguments other than two
+- **THEN** the query is rejected with HTTP 400 with a validation error stating the function expects
+  exactly two arguments
+
+#### Scenario: `nullif` renders as NULLIF
+- **WHEN** a query calls `nullif(count(col), 0)`
+- **THEN** the query translates to a SQL `NULLIF` over the two arguments
 
 #### Scenario: Duplicate metric terms in an arithmetic composition combine naturally
 - **WHEN** a weighted-mean composition references the same metric field in more than one `multiply`
@@ -626,7 +638,7 @@ Status: **Implemented**
 
 ## Implementation notes
 
-
+- `BuiltInQueryFunctions.coalesceFunction` / `nullifFunction` implement the `coalesce` and `nullif` catalog entries.
 - `PostgresTestSuiteEntityResolver` binds the `routes_ref` JSONB column, enabling `JsonbFieldResolver` to resolve `routes_ref::name` through `textPath()`.
 - Request object model: `com.epam.aidial.evaluation.query.model` — `StructuredQuery`,
   `FilterNode`/`LogicalNode`/`ComparisonNode`, `Expr`/`FieldExpr`/`ValueExpr`/`ParamExpr`/`FnExpr`/

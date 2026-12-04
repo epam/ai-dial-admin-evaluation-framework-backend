@@ -64,7 +64,7 @@ Status: **Implemented**
 - **THEN** the metric runs only on the final turn of the final request
 
 ### Requirement: Runtime condition outcome
-At runtime the condition SHALL map to one of three outcomes: clean boolean true → the metric runs; clean boolean false → the metric is skipped and omitted entirely (no `metricValues`/`metricInfos` entry); any other outcome (thrown, non-boolean, or null) → the metric is skipped but surfaced as a metric-level error (`metricError::<name>`), and the result row's execution status stays SUCCESS. Conditions are only evaluated on SUCCESS result rows.
+At runtime the condition SHALL map to one of three outcomes: clean boolean true → the metric runs; clean boolean false → the metric is skipped and omitted entirely (no `metricValues`/`metricInfos` entry); any other outcome (thrown, non-boolean, or null) → the metric is skipped but surfaced as a metric-level error (`metricError::<name>`), and the result row's execution status stays SUCCESS. Conditions are only evaluated on SUCCESS result rows. A metric omitted because its condition was false (or errored) is **absent** for scoring purposes — excluded from the test-case score and run-level `overall` rather than counted as `0` (see `eval-summary-scoring`).
 Status: **Implemented**
 
 #### Scenario: False omits the metric

@@ -408,10 +408,10 @@ public abstract class RunComparisonFunctionalTests extends BaseFunctionalTest {
     }
 
     @Test
-    @DisplayName("Should divide a mean overall by every discovered field, including one with no values")
-    void shouldDivideMeanByFullDiscoveredFieldCount() {
-        // Two metrics are declared but only one carries data. The mean must still divide by 2, with the
-        // empty metric's average coalesced to 0 — not silently become the surviving metric's average.
+    @DisplayName("Should leave a discovered field with no values out of a mean overall")
+    void shouldExcludeFieldWithoutValuesFromMean() {
+        // Two metrics are declared but only one carries data. The empty metric has no data to average, so it
+        // leaves the denominator (same rule as the persisted run-level overall) instead of counting as 0.
         metaTestDataHelper.setRunSuiteSnapshot(runA, snapshotWithMeanOverall());
         metaTestDataHelper.createRunMetricSnapshot(runA, computationA, METRIC, OUTPUT_SCHEMA, COMPUTED_AT_MS);
         metaTestDataHelper.createRunMetricSnapshot(runA, computationA, "Ghost", OUTPUT_SCHEMA, COMPUTED_AT_MS);
@@ -427,8 +427,8 @@ public abstract class RunComparisonFunctionalTests extends BaseFunctionalTest {
 
         final RunComparisonRunDto sideA = compare(runA, runB).getRuns().get(0);
 
-        // (0.5 + 0) / 2 — NOT 0.5, which is what dividing by the populated field count alone would give.
-        assertThat(score(sideA, "overall", "overall")).isCloseTo(0.25, within(1e-9));
+        // 0.5 / 1 — NOT (0.5 + 0) / 2, which is what counting the empty metric as zero would give.
+        assertThat(score(sideA, "overall", "overall")).isCloseTo(0.5, within(1e-9));
         // The empty metric contributes no per-metric entries of its own.
         assertThat(sideA.getScores())
                 .extracting(MetricScoreValueDto::getMetricName)

@@ -187,7 +187,7 @@ Status: **Implemented**
 
 Status: **Implemented**
 
-The service SHALL allow updating an existing TestSuite by id. Suite type SHALL NOT be changeable on update. `datasetId` MAY be changed (re-binding the suite to a different dataset triggers synchronous re-validation against the new dataset's schema). When binding-relevant configuration fields change, the system SHALL perform synchronous suite-level re-validation; suite PUTs SHALL NOT create a `RevalidationTask`; dataset schema updates create and execute those tasks synchronously (see `datasets`).
+The service SHALL allow updating an existing TestSuite by id. Suite type MAY be changed on update only between `DEPLOYMENT` and `ROUTE`; any change to or from `MCP_TOOL` SHALL be rejected. `datasetId` MAY be changed (re-binding the suite to a different dataset triggers synchronous re-validation against the new dataset's schema). When binding-relevant configuration fields change, the system SHALL perform synchronous suite-level re-validation; suite PUTs SHALL NOT create a `RevalidationTask`; dataset schema updates create and execute those tasks synchronously (see `datasets`).
 
 Suite PUT SHALL implement optimistic locking against the suite's own version, independently of the optional dataset-version If-Match used by imports. Suite PUT SHALL accept a non-null `createdBy` replacement; create attribution follows [security](../security/spec.md).
 
@@ -199,7 +199,8 @@ Suite PUT SHALL implement optimistic locking against the suite's own version, in
 |---|---|---|
 | Existing id | `PUT /api/v1/test-suites/{id}` with a valid body | SHALL update the existing TestSuite, recalculate suite-level `isValid` and `validationWarnings` against the referenced dataset's schema, and return the updated entity |
 | Missing id | `PUT /api/v1/test-suites/{id}` for a non-existent TestSuite | SHALL respond with HTTP 404 |
-| Suite type change rejected | `PUT /api/v1/test-suites/{id}` with a `suiteType` different from the existing suite | SHALL respond with HTTP 400 with error code `VALIDATION_ERROR` |
+| Suite type change rejected | `PUT /api/v1/test-suites/{id}` changing `suiteType` to or from `MCP_TOOL` | SHALL respond with HTTP 400 with error code `VALIDATION_ERROR` |
+| Suite type switch DEPLOYMENT ↔ ROUTE | `PUT /api/v1/test-suites/{id}` with the other HTTP `suiteType` and a payload valid for it | SHALL update `suiteType` and the target ref and return the updated entity |
 | Rebind to different dataset | PUT with a `datasetId` differing from the stored value, the current suite is unbound or PUBLIC-bound, and the new dataset exists and allows the binding | SHALL update `datasetId`, re-run synchronous suite validation against the new dataset's schema, recalculate `isValid` and `validationWarnings`, and return the updated suite |
 | Update MCP suite toolRef | client updates `toolRef` of an MCP_TOOL suite (different inputSchema) | SHALL recalculate suite-level `isValid` and `validationWarnings` synchronously; test case validity is not affected (test case validity is driven by dataset schema, not MCP tool schema) |
 | Update MCP suite argumentTemplate | client updates `argumentTemplate` of an MCP_TOOL suite | SHALL recalculate suite-level `isValid` and `validationWarnings` synchronously (argument variables re-extracted, bindings re-checked) |
@@ -367,10 +368,14 @@ Status: **Implemented**
 - **WHEN** client calls `POST /api/v1/test-suites` with `"suiteType": "ROUTE"` and a valid ROUTE payload (see "Type-specific field validation")
 - **THEN** the system SHALL create a suite with `suite_type = 'ROUTE'` and return `"suiteType": "ROUTE"` in the 201 response
 
-#### Scenario: Suite type is immutable after creation
-- **WHEN** client calls `PUT /api/v1/test-suites/{id}` with a different `suiteType` than the existing suite
+#### Scenario: MCP_TOOL suite type changes are rejected
+- **WHEN** client calls `PUT /api/v1/test-suites/{id}` changing `suiteType` to or from `MCP_TOOL`
 - **THEN** the system SHALL return HTTP 400 with error code `VALIDATION_ERROR` and message indicating that suite type cannot be changed
-- **AND** this rule applies equally to ROUTE suites (a DEPLOYMENT or MCP_TOOL suite cannot become ROUTE, and a ROUTE suite cannot become either)
+
+#### Scenario: HTTP suite type may switch between DEPLOYMENT and ROUTE
+- **WHEN** client calls `PUT /api/v1/test-suites/{id}` changing `suiteType` between `DEPLOYMENT` and `ROUTE` with a payload valid for the new type (the old target ref omitted)
+- **THEN** the system SHALL persist the new `suiteType`, replace the target reference (`deploymentRef` ↔ `routesRef`, the old one becoming null), re-validate the suite, and return HTTP 200
+- **AND** existing runs are unaffected because each run keeps its own suite snapshot
 
 ### Requirement: SuiteType enum in data model
 

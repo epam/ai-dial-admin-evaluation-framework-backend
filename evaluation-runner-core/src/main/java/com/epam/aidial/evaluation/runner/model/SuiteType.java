@@ -16,6 +16,11 @@ public enum SuiteType {
         this.value = value;
     }
 
+    /** True for suites that drive an HTTP request chain (DEPLOYMENT and ROUTE); false for MCP_TOOL. */
+    public boolean isHttp() {
+        return this == DEPLOYMENT || this == ROUTE;
+    }
+
     @JsonValue
     public String getValue() {
         return value;

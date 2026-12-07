@@ -31,6 +31,8 @@ final class QueryFunctionTestSupport {
                 builtIns.multiplyFunction(),
                 builtIns.subtractFunction(),
                 builtIns.divideFunction(),
+                builtIns.coalesceFunction(),
+                builtIns.nullifFunction(),
                 new RocAucFunction());
         return new QueryFunctionRegistry(functions);
     }

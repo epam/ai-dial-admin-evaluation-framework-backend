@@ -114,7 +114,7 @@ Status: **Implemented**
 ### Requirement: Statistics and overall score recomputed over matched test cases
 The system SHALL recompute, per run, each built-in per-metric statistic for every numeric metric field discovered from the run's metric snapshots, plus the run-level `overall` score. The population SHALL be scoped to **test cases that have no unmatched row** — i.e. every one of the test case's rows for that run and computation matched. A test case whose row count differs between the two runs (some rows matched, some unmatched) SHALL be excluded from its own run's statistics entirely, not partially included via its matched rows alone; this is the same `unmatchedEvalTestCaseIds` population excluded via `NOT (test_case_id IN …)`.
 
-`overall` SHALL follow the same inclusion rule as the persisted computation: a non-null definition is always computed; a null definition is computed only when the run has exactly one discovered numeric metric field. The definition SHALL be resolved against the run's **full** discovered field list, never a subset, so that a mean's divisor is unchanged.
+`overall` SHALL follow the same inclusion rule as the persisted computation: a non-null definition is always computed; a null definition is computed only when the run has exactly one discovered numeric metric field. The definition SHALL be resolved against the run's **full** discovered field list; fields absent from every matched row are excluded per the same absent-metric rule as the persisted `overall` (see `eval-summary-scoring`), not by narrowing the list.
 
 An entry whose aggregate evaluates to SQL NULL SHALL be omitted from `scores`, so a returned `value` is never null.
 
@@ -139,9 +139,9 @@ Status: **Implemented**
 - **WHEN** a run's suite snapshot has no `overallScore` definition and the run discovered more than one numeric metric field
 - **THEN** no `overall` entry is returned for that run
 
-#### Scenario: A mean definition divides by the full discovered field count
-- **WHEN** a run's `overallScore` is a mean and one of its discovered metric fields has no values among the matched rows
-- **THEN** `overall` is still divided by the full discovered field count, with the missing field contributing zero
+#### Scenario: A mean definition leaves a discovered field that is absent out of the average
+- **WHEN** a run's `overallScore` is a mean and one of its discovered metric fields is absent from every matched row
+- **THEN** `overall` is computed over the remaining fields only (that field is excluded from numerator and denominator, as for the persisted run-level `overall`), not divided by the full discovered field count
 
 #### Scenario: Nothing is persisted
 - **WHEN** a comparison is requested

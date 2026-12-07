@@ -14,6 +14,7 @@ import com.epam.aidial.evaluation.query.model.ArrayExpr;
 import com.epam.aidial.evaluation.query.model.ComparisonNode;
 import com.epam.aidial.evaluation.query.model.ComparisonOp;
 import com.epam.aidial.evaluation.query.model.FieldExpr;
+import com.epam.aidial.evaluation.query.model.FnExpr;
 import com.epam.aidial.evaluation.query.model.LogicalNode;
 import com.epam.aidial.evaluation.query.model.LogicalOp;
 import com.epam.aidial.evaluation.query.model.StructuredQuery;
@@ -100,6 +101,28 @@ class TestCaseScoreComputerTest {
                         assertThat(cmp.op()).isEqualTo(ComparisonOp.IN);
                         assertThat(cmp.args().getFirst()).isEqualTo(new FieldExpr("test_case_id"));
                     }));
+        });
+    }
+
+    @Test
+    @DisplayName("Mean: the per-test-case query excludes absent metrics from the denominator via nullif")
+    void meanQueryExcludesAbsentMetrics() {
+        stubResult(Map.of("test_case_id", TC_A.toString(), MetricScoreConstants.VALUE_ALIAS, 0.5));
+
+        computer.computeByTestCase(
+                new Mean(),
+                List.of(METRIC_ACCURACY),
+                MetricScoreAggregation.AVG,
+                RUN_ID,
+                COMPUTATION_ID,
+                List.of(TC_A));
+
+        assertThat(capturedQuery().select().get(1).expr()).isInstanceOfSatisfying(FnExpr.class, divide -> {
+            assertThat(divide.name()).isEqualTo("divide");
+            assertThat(divide.args().get(1))
+                    .isInstanceOfSatisfying(
+                            FnExpr.class,
+                            denominator -> assertThat(denominator.name()).isEqualTo("nullif"));
         });
     }
 

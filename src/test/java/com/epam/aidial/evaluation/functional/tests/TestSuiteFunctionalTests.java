@@ -147,6 +147,71 @@ public abstract class TestSuiteFunctionalTests extends BaseFunctionalTest {
     }
 
     @Test
+    @DisplayName("Should switch a DEPLOYMENT suite to ROUTE and back, replacing the target reference")
+    void shouldSwitchSuiteTypeBetweenDeploymentAndRoute() {
+        TestSuiteRequestDto deployment = TestSuiteRequestDto.builder()
+                .name("Switchable Suite " + UUID.randomUUID())
+                .suiteType(SuiteType.DEPLOYMENT)
+                .deploymentRef(
+                        DeploymentReferenceDto.builder().id("d1").name("D1").build())
+                .endpointRef(EndpointContractDto.builder()
+                        .method(HttpMethod.POST)
+                        .relativeUrlPattern("/v1/chat")
+                        .build())
+                .build();
+        TestSuiteResponseDto created = restTemplate
+                .postForEntity(apiUrl("/test-suites"), jsonEntity(deployment), TestSuiteResponseDto.class)
+                .getBody();
+        assertThat(created).isNotNull();
+
+        TestSuiteRequestDto toRoute = TestSuiteRequestDto.builder()
+                .name(created.getName())
+                .suiteType(SuiteType.ROUTE)
+                .routesRef(
+                        RouteReferenceDto.builder().name("routes/platform/r1").build())
+                .endpointRef(EndpointContractDto.builder()
+                        .method(HttpMethod.POST)
+                        .relativeUrlPattern("/validate")
+                        .build())
+                .requestTemplate(
+                        RequestTemplateDto.builder().urlTemplate("/validate").build())
+                .build();
+        ResponseEntity<TestSuiteResponseDto> routeResponse =
+                putSuiteRaw(created.getId(), created.getVersion(), toRoute);
+
+        assertThat(routeResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(routeResponse.getBody()).isNotNull();
+        assertThat(routeResponse.getBody().getSuiteType()).isEqualTo(SuiteType.ROUTE);
+        assertThat(routeResponse.getBody().getRoutesRef()).isEqualTo(toRoute.getRoutesRef());
+        assertThat(routeResponse.getBody().getDeploymentRef()).isNull();
+
+        TestSuiteRequestDto backToDeployment = TestSuiteRequestDto.builder()
+                .name(created.getName())
+                .suiteType(SuiteType.DEPLOYMENT)
+                .deploymentRef(deployment.getDeploymentRef())
+                .endpointRef(deployment.getEndpointRef())
+                .build();
+        ResponseEntity<TestSuiteResponseDto> deploymentResponse =
+                putSuiteRaw(created.getId(), routeResponse.getBody().getVersion(), backToDeployment);
+
+        assertThat(deploymentResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(deploymentResponse.getBody()).isNotNull();
+        assertThat(deploymentResponse.getBody().getSuiteType()).isEqualTo(SuiteType.DEPLOYMENT);
+        assertThat(deploymentResponse.getBody().getDeploymentRef()).isEqualTo(deployment.getDeploymentRef());
+        assertThat(deploymentResponse.getBody().getRoutesRef()).isNull();
+    }
+
+    private ResponseEntity<TestSuiteResponseDto> putSuiteRaw(UUID id, Long version, TestSuiteRequestDto body) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setIfMatch("\"" + version + "\"");
+        return restTemplate.exchange(
+                apiUrl("/test-suites/" + id),
+                HttpMethod.PUT,
+                new HttpEntity<>(body, headers),
+                TestSuiteResponseDto.class);
+    }
+
+    @Test
     @DisplayName("OpenAPI publishes ROUTE suite request and response examples")
     void shouldPublishRouteExamples() {
         ResponseEntity<String> apiDocs = restTemplate.getForEntity(baseUrl() + "/v3/api-docs", String.class);

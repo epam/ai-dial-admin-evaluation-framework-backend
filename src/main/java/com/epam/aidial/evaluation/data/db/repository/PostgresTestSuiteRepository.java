@@ -179,6 +179,7 @@ public class PostgresTestSuiteRepository implements TestSuiteRepository {
         TestSuitesRecord updated = dsl.update(TEST_SUITES)
                 .set(TEST_SUITES.NAME, testSuite.getName())
                 .set(TEST_SUITES.DESCRIPTION, testSuite.getDescription())
+                .set(TEST_SUITES.SUITE_TYPE, testSuite.getSuiteType().getValue())
                 .set(
                         TEST_SUITES.DATASET_ID,
                         testSuite.getDatasetId() != null

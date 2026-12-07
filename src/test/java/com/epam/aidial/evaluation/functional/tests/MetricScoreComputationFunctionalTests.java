@@ -221,9 +221,9 @@ public abstract class MetricScoreComputationFunctionalTests extends BaseFunction
     }
 
     @Test
-    @DisplayName(
-            "weighted mean coalesces a metric missing from the run's data to zero instead of nulling the whole overall")
-    void computesWeightedMeanWithMissingMetricAsZero() {
+    @DisplayName("weighted mean leaves a metric missing from the run's data out of numerator and weight sum instead of "
+            + "counting it as zero")
+    void excludesWeightedMeanMetricMissingFromRunData() {
         final UUID suiteId = metaTestDataHelper
                 .createTestSuite("mscf-suite-" + UUID.randomUUID())
                 .getId();
@@ -242,8 +242,8 @@ public abstract class MetricScoreComputationFunctionalTests extends BaseFunction
         executor.execute(context(suiteId, runId, computationId, weightedMean));
 
         final List<MetricScoreResult> results = resultRepository.findByRunAndComputation(runId, computationId);
-        // (1*0.5 + 1*0) / (1+1) = 0.25 — the missing "Ghost" term is coalesced to 0, not left NULL.
-        assertThat(value(results, "overall", "overall")).isCloseTo(0.25, within(1e-9));
+        // (1*0.5 + 1*0) / (1*1 + 1*0) = 0.5 — the missing "Ghost" has no data, so its weight leaves the denominator.
+        assertThat(value(results, "overall", "overall")).isCloseTo(0.5, within(1e-9));
     }
 
     private void seedClassifierRun(UUID suiteId, UUID runId, UUID computationId, long createdAt, long computedAt) {

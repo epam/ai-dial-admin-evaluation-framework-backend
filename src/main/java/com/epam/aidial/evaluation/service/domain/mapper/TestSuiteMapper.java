@@ -117,6 +117,7 @@ public class TestSuiteMapper {
         }
         entity.setName(dto.getName());
         entity.setDescription(dto.getDescription());
+        entity.setSuiteType(dto.getSuiteType());
         entity.setDatasetId(dto.getDatasetId());
         entity.setDeploymentRef(jsonbMapper.map(dto.getDeploymentRef()));
         entity.setRoutesRef(jsonbMapper.mapRouteRef(dto.getRoutesRef()));

@@ -39,6 +39,9 @@ import com.epam.aidial.evaluation.runner.dto.SchemaFieldType;
 import com.epam.aidial.evaluation.runner.dto.TestSuiteResponseDto;
 import com.epam.aidial.evaluation.runner.dto.TestSuiteRunResponseDto;
 import com.epam.aidial.evaluation.runner.dto.overallscore.Mean;
+import com.epam.aidial.evaluation.runner.dto.overallscore.OverallScoreDefinition;
+import com.epam.aidial.evaluation.runner.dto.overallscore.WeightedMean;
+import com.epam.aidial.evaluation.runner.dto.overallscore.WeightedMetric;
 import com.epam.aidial.evaluation.runner.model.ExecutionStatus;
 import com.epam.aidial.evaluation.service.domain.dto.TestSuiteRequestDto;
 import java.math.BigDecimal;
@@ -191,16 +194,20 @@ public abstract class TestCaseMetricScoreAggregationEndToEndFunctionalTests exte
         // (0.8 + 0.8 + 0.2) / 3 = 0.6 that a raw-row aggregate would have produced, since caseA's 2 rows
         // would otherwise outweigh caseB's 1. MetricBonus's run-level average is (0.6 + 0.6) / 2 = 0.6.
         // overall = (0.5 + 0.6) / 2 = 0.55.
-        List<Map<String, Object>> snapshots = metaTestDataHelper.findRunMetricSnapshotsByRunId(run.getId());
-        assertThat(snapshots).hasSize(2);
+        assertThat(fetchRunOverall(run.getId())).isCloseTo(0.55, within(1e-9));
+    }
+
+    /** The run-level {@code overall} metric score of the run's (single) computation. */
+    private double fetchRunOverall(UUID runId) {
+        List<Map<String, Object>> snapshots = metaTestDataHelper.findRunMetricSnapshotsByRunId(runId);
+        assertThat(snapshots).isNotEmpty();
         UUID computationId = UUID.fromString((String) snapshots.get(0).get("computation_id"));
-        List<MetricScoreResult> results =
-                metricScoreResultRepository.findByRunAndComputation(run.getId(), computationId);
-        MetricScoreResult overall = results.stream()
+        List<MetricScoreResult> results = metricScoreResultRepository.findByRunAndComputation(runId, computationId);
+        return results.stream()
                 .filter(r -> "overall".equals(r.getMetricScoreName()) && "overall".equals(r.getMetricName()))
                 .findFirst()
-                .orElseThrow(() -> new AssertionError("missing overall metric score result"));
-        assertThat(overall.getValue()).isCloseTo(0.55, within(1e-9));
+                .orElseThrow(() -> new AssertionError("missing overall metric score result"))
+                .getValue();
     }
 
     @Test
@@ -356,6 +363,217 @@ public abstract class TestCaseMetricScoreAggregationEndToEndFunctionalTests exte
         });
     }
 
+    private static final double ALL_THREE_SCORED = 1.9 / 3;
+    private static final double OK_AND_FAILED_ONLY = 0.5;
+
+    @Test
+    @DisplayName("Mean: a metric skipped by its condition for a whole test case is excluded from that test case's "
+            + "score, while a metric with an explicit null value still counts as zero; the run overall averages "
+            + "each metric over the test cases that have it")
+    void meanExcludesMetricSkippedByConditionForWholeTestCase() {
+        TestSuiteResponseDto suite = createChatSuiteWithOverallScore("Suite Skipped Metric Mean", new Mean());
+
+        SkippedMetricRun result = runSingleTurnSkippedMetricScenario(suite, "skip", "run");
+
+        // Q01: MetricOk = 1.0, MetricNull = null (failed -> 0), MetricCond skipped -> (1.0 + 0) / 2
+        assertThat(result.score("Q01")).isCloseTo(OK_AND_FAILED_ONLY, within(1e-9));
+        // Q02: all three metrics present -> (1.0 + 0 + 0.9) / 3
+        assertThat(result.score("Q02")).isCloseTo(ALL_THREE_SCORED, within(1e-9));
+        // MetricCond exists for Q02 only, so its run-level average is 0.9: (1.0 + 0 + 0.9) / 3
+        assertThat(result.overall()).isCloseTo(ALL_THREE_SCORED, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("WeightedMean: a metric skipped by its condition for a whole test case is excluded from that "
+            + "test case's score (numerator and weight sum), while an explicit null value still counts as zero; "
+            + "the run overall averages each metric over the test cases that have it")
+    void weightedMeanExcludesMetricSkippedByConditionForWholeTestCase() {
+        TestSuiteResponseDto suite =
+                createChatSuiteWithOverallScore("Suite Skipped Metric Weighted Mean", threeEqualWeights());
+
+        SkippedMetricRun result = runSingleTurnSkippedMetricScenario(suite, "skip", "run");
+
+        assertThat(result.score("Q01")).isCloseTo(OK_AND_FAILED_ONLY, within(1e-9));
+        assertThat(result.score("Q02")).isCloseTo(ALL_THREE_SCORED, within(1e-9));
+        assertThat(result.overall()).isCloseTo(ALL_THREE_SCORED, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("Mean: when a metric's condition skips it for every test case, neither the test case scores nor the "
+            + "run overall count it as zero (failed metric still counts as zero)")
+    void meanExcludesMetricSkippedForEveryTestCase() {
+        TestSuiteResponseDto suite = createChatSuiteWithOverallScore("Suite All Skipped Mean", new Mean());
+
+        SkippedMetricRun result = runSingleTurnSkippedMetricScenario(suite, "skip", "skip");
+
+        assertThat(result.score("Q01")).isCloseTo(OK_AND_FAILED_ONLY, within(1e-9));
+        assertThat(result.score("Q02")).isCloseTo(OK_AND_FAILED_ONLY, within(1e-9));
+        // MetricOk = 1.0, MetricNull = 0 (failed), MetricCond has no data anywhere -> (1.0 + 0) / 2
+        assertThat(result.overall()).isCloseTo(OK_AND_FAILED_ONLY, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("WeightedMean: when a metric's condition skips it for every test case, neither the test case scores "
+            + "nor the run overall count it as zero (failed metric still counts as zero)")
+    void weightedMeanExcludesMetricSkippedForEveryTestCase() {
+        TestSuiteResponseDto suite =
+                createChatSuiteWithOverallScore("Suite All Skipped Weighted Mean", threeEqualWeights());
+
+        SkippedMetricRun result = runSingleTurnSkippedMetricScenario(suite, "skip", "skip");
+
+        assertThat(result.score("Q01")).isCloseTo(OK_AND_FAILED_ONLY, within(1e-9));
+        assertThat(result.score("Q02")).isCloseTo(OK_AND_FAILED_ONLY, within(1e-9));
+        assertThat(result.overall()).isCloseTo(OK_AND_FAILED_ONLY, within(1e-9));
+    }
+
+    @Test
+    @DisplayName(
+            "Mean: when all three metrics (ok, failed with null, conditional) produce a value for every test case, "
+                    + "all of them count in both the test case scores and the run overall")
+    void meanCountsAllMetricsWhenNoneIsSkipped() {
+        TestSuiteResponseDto suite = createChatSuiteWithOverallScore("Suite None Skipped Mean", new Mean());
+
+        SkippedMetricRun result = runSingleTurnSkippedMetricScenario(suite, "run", "run");
+
+        assertThat(result.score("Q01")).isCloseTo(ALL_THREE_SCORED, within(1e-9));
+        assertThat(result.score("Q02")).isCloseTo(ALL_THREE_SCORED, within(1e-9));
+        assertThat(result.overall()).isCloseTo(ALL_THREE_SCORED, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("WeightedMean: when all three metrics (ok, failed with null, conditional) produce a value for every "
+            + "test case, all of them count in both the test case scores and the run overall")
+    void weightedMeanCountsAllMetricsWhenNoneIsSkipped() {
+        TestSuiteResponseDto suite =
+                createChatSuiteWithOverallScore("Suite None Skipped Weighted Mean", threeEqualWeights());
+
+        SkippedMetricRun result = runSingleTurnSkippedMetricScenario(suite, "run", "run");
+
+        assertThat(result.score("Q01")).isCloseTo(ALL_THREE_SCORED, within(1e-9));
+        assertThat(result.score("Q02")).isCloseTo(ALL_THREE_SCORED, within(1e-9));
+        assertThat(result.overall()).isCloseTo(ALL_THREE_SCORED, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("Mean, multi-turn: a metric whose condition is false on every turn of the test case is excluded from "
+            + "the test case score and the run overall, while a failed (null) metric still counts as zero")
+    void meanExcludesMetricSkippedOnEveryTurnOfMultiTurnTestCase() {
+        TestSuiteResponseDto suite = createChatSuiteWithOverallScore("Suite Multi-Turn Skipped Mean", new Mean());
+
+        SkippedMetricRun result = runMultiTurnSkippedMetricScenario(suite, "skip");
+
+        assertThat(result.score("multi")).isCloseTo(OK_AND_FAILED_ONLY, within(1e-9));
+        assertThat(result.overall()).isCloseTo(OK_AND_FAILED_ONLY, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("Mean, multi-turn: when all three metrics produce a value on every turn, all of them count in the "
+            + "test case score and the run overall")
+    void meanCountsAllMetricsOnEveryTurnOfMultiTurnTestCase() {
+        TestSuiteResponseDto suite = createChatSuiteWithOverallScore("Suite Multi-Turn Scored Mean", new Mean());
+
+        SkippedMetricRun result = runMultiTurnSkippedMetricScenario(suite, "run");
+
+        assertThat(result.score("multi")).isCloseTo(ALL_THREE_SCORED, within(1e-9));
+        assertThat(result.overall()).isCloseTo(ALL_THREE_SCORED, within(1e-9));
+    }
+
+    private static OverallScoreDefinition threeEqualWeights() {
+        return new WeightedMean(List.of(
+                new WeightedMetric("MetricOk", "score", BigDecimal.ONE),
+                new WeightedMetric("MetricNull", "score", BigDecimal.ONE),
+                new WeightedMetric("MetricCond", "score", BigDecimal.ONE)));
+    }
+
+    /** Per-test-case scores keyed by test case name, plus the run-level overall. */
+    private record SkippedMetricRun(Map<String, Map<String, Object>> scoresByCase, double overall) {
+
+        double score(String testCaseName) {
+            return ((Number) scoresByCase.get(testCaseName).get("score")).doubleValue();
+        }
+    }
+
+    /** Two single-turn test cases, {@code Q01} and {@code Q02}, whose {@code category} gates {@code MetricCond}. */
+    private SkippedMetricRun runSingleTurnSkippedMetricScenario(
+            TestSuiteResponseDto suite, String q01Category, String q02Category) {
+        createSingleTurnCase(suite.getDatasetId(), "Q01", Map.of("prompt", "q one", "category", q01Category));
+        createSingleTurnCase(suite.getDatasetId(), "Q02", Map.of("prompt", "q two", "category", q02Category));
+        return runSkippedMetricScenario(suite, "Q01", "Q02");
+    }
+
+    /** One two-turn test case, {@code multi}, whose every turn has the given {@code category}. */
+    private SkippedMetricRun runMultiTurnSkippedMetricScenario(TestSuiteResponseDto suite, String category) {
+        createMultiTurnCase(
+                suite.getDatasetId(),
+                "multi",
+                List.of(
+                        Map.of("prompt", "turn zero", "category", category),
+                        Map.of("prompt", "turn one", "category", category)));
+        return runSkippedMetricScenario(suite, "multi");
+    }
+
+    /**
+     * Attaches three metrics to the suite, runs it, and returns the {@code test_case_eval_scores} rows and run
+     * overall. The metric provider is mocked by metric declaration: Accuracy ({@code MetricOk}) always scores
+     * 1.0; Latency ({@code MetricNull}) always returns an explicit null value (row stays SUCCESS; stored as a
+     * JSON null leaf, i.e. a failing zero sample); Relevance ({@code MetricCond}) scores 0.9 but its condition
+     * is only true for rows whose {@code category} is {@code run}, so otherwise its key is absent from the
+     * aggregated {@code metric_scores}.
+     */
+    private SkippedMetricRun runSkippedMetricScenario(TestSuiteResponseDto suite, String... testCaseNames) {
+        metricDeclarationTestDataProvider.insertSeedMetricDeclarations();
+        attachScoreMetric(suite, "00000000-0000-0000-0000-000000000001", "MetricOk", null);
+        attachScoreMetric(suite, "00000000-0000-0000-0000-000000000002", "MetricNull", null);
+        attachScoreMetric(suite, "00000000-0000-0000-0000-000000000003", "MetricCond", "data.category = 'run'");
+        // WeightedMean references metrics by name; re-validate now that the suite's metrics are attached.
+        metaTestDataHelper.refreshSuiteScoreWarnings(suite.getId());
+
+        when(deploymentInvoker.invokeWithStreaming(any(), any(), any(), any(), any()))
+                .thenReturn(chatReply("ok"));
+        when(metricProviderClient.evaluate(anyString(), any(EvaluationRequestDto.class)))
+                .thenAnswer(invocation -> {
+                    EvaluationRequestDto request = invocation.getArgument(1);
+                    BigDecimal value = switch (request.getMetricName()) {
+                        case "Accuracy" -> BigDecimal.ONE;
+                        case "Latency" -> null;
+                        default -> new BigDecimal("0.9");
+                    };
+                    return EvaluationResponseDto.builder()
+                            .metricName(request.getMetricName())
+                            .output(Map.of(
+                                    "score",
+                                    MetricOutputFieldDto.builder()
+                                            .type("value")
+                                            .value(value)
+                                            .build()))
+                            .build();
+                });
+
+        TestSuiteRunResponseDto run = createRunAndAwaitTerminal(suite.getId(), 15);
+        assertThat(run.getStatus()).isEqualTo(RunStatus.COMPLETED.name());
+
+        Map<String, Map<String, Object>> scores = fetchTestCaseEvalScoresByTestCaseName(run.getId());
+        assertThat(scores).containsOnlyKeys(testCaseNames);
+        assertThat(scores.values())
+                .allSatisfy(row -> assertThat(row.get("execution_status")).isEqualTo("SUCCESS"));
+        return new SkippedMetricRun(scores, fetchRunOverall(run.getId()));
+    }
+
+    private void attachScoreMetric(
+            TestSuiteResponseDto suite, String metricDeclarationId, String tsmdName, String condition) {
+        String versionId = UUID.randomUUID().toString();
+        metricDeclarationTestDataProvider.insertVersionWithSchemas(
+                versionId, metricDeclarationId, 1, "{}", "{}", "{\"properties\":{\"score\":{\"type\":\"number\"}}}");
+        metaTestDataHelper.createTestSuiteMetricDefinition(
+                suite.getId(),
+                UUID.fromString(metricDeclarationId),
+                UUID.fromString(versionId),
+                tsmdName,
+                "[]",
+                "[{\"property\": \"value\", \"source\": {\"$type\": \"TestCase\", \"columnName\": \"category\"}}]",
+                condition);
+    }
+
     private Map<String, Map<String, Object>> fetchTestCaseEvalScoresByTestCaseName(UUID runId) {
         StructuredQuery query = new StructuredQuery(
                 "test_case_eval_scores",
@@ -387,6 +605,10 @@ public abstract class TestCaseMetricScoreAggregationEndToEndFunctionalTests exte
      * actually computed.
      */
     private TestSuiteResponseDto createChatSuiteWithMeanOverallScore(String name) {
+        return createChatSuiteWithOverallScore(name, new Mean());
+    }
+
+    private TestSuiteResponseDto createChatSuiteWithOverallScore(String name, OverallScoreDefinition overallScore) {
         TestSuiteRequestDto request = TestSuiteRequestDto.builder()
                 .name(name + " " + UUID.randomUUID())
                 .deploymentRef(DeploymentReferenceDto.builder()
@@ -429,7 +651,7 @@ public abstract class TestCaseMetricScoreAggregationEndToEndFunctionalTests exte
                         .expression("choices[0].message.content")
                         .type(SchemaFieldType.STRING)
                         .build()))
-                .overallScore(new Mean())
+                .overallScore(overallScore)
                 .build();
 
         ResponseEntity<TestSuiteResponseDto> response =

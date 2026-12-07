@@ -158,6 +158,20 @@ public class BuiltInQueryFunctions {
         });
     }
 
+    /** {@code nullif(a, b)}: {@code NULL} when {@code a = b}, else {@code a}; guards a divisor against zero. */
+    @Bean
+    public QueryFunction nullifFunction() {
+        return QueryFunction.of("nullif", (fn, ctx) -> {
+            final List<Expr> args = ctx.args(fn);
+            if (args.size() != 2) {
+                throw new ValidationException("function 'nullif' expects exactly two arguments");
+            }
+            final Field<BigDecimal> value = ctx.toField(args.get(0)).cast(BigDecimal.class);
+            final Field<BigDecimal> sentinel = ctx.toField(args.get(1)).cast(BigDecimal.class);
+            return DSL.nullif(value, sentinel);
+        });
+    }
+
     /** {@code add}/{@code multiply}: n-ary (≥1 arg), left-folded via {@code combiner}. */
     private Field<BigDecimal> reduce(
             FnExpr fn, FunctionContext ctx, String name, BinaryOperator<Field<BigDecimal>> combiner) {

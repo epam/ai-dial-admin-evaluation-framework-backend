@@ -36,6 +36,7 @@ Both go to each suite and read only the top of its `(test_suite_id, run_created_
 - The tombstone filter sits inside the lateral, so a suite whose newest run is deleted falls back to an older one and a suite with only deleted runs drops out.
 - Suite list: the distinct requested ids (`unnest`) when a filter is given; otherwise a recursive skip scan that hops through the index one suite at a time (`SELECT DISTINCT` would read every row).
 - Total: `count(*) OVER ()` in the page statement. An empty page carries no total, so a page past the end (offset > 0) runs one fallback count.
+- Creation-time range (`RunCreatedRange`, optional `from` inclusive / `to` exclusive): an eligibility filter on the page's suite list only. `withRunCreatedIn` wraps the suite source with `EXISTS` on `(test_suite_id, run_created_at_ms)` plus the tombstone filter, so the latest-run lateral, the order and the window total all read the filtered list while each suite's latest run and `findLatestRanked` stay over its whole history. Never push the range into the lateral: it would change which run is "latest" and so the rates and ranking. An unbounded range returns the suite source unchanged.
 
 `RunPassCountService.getWeeklySuiteHealth` serves `SuiteHealthDistributionService` (`GET /api/v1/analytics/test-suites/health-distribution`): per week, how many suites are healthy and how many are failing at a given threshold.
 

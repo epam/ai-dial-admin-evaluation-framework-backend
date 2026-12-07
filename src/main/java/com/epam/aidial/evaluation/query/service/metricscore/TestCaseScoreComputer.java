@@ -93,6 +93,8 @@ public class TestCaseScoreComputer {
             return Map.of();
         }
 
+        // A metric absent for a test case (skipped, e.g. by its condition) is excluded from that test case's
+        // score; a failed metric (explicit null -> 0 sample) is present and still counts as zero.
         final StructuredQuery resolved =
                 overallScoreDefinitionResolver.resolve(definition, metricKeys(metricFields), aggregation);
         final String valueAlias = requireGroupableShape(resolved);

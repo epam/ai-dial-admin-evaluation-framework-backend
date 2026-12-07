@@ -9,6 +9,7 @@ import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
 
 import com.epam.aidial.evaluation.data.db.analytics.model.RecordedComputation;
+import com.epam.aidial.evaluation.data.db.analytics.model.RunCreatedRange;
 import com.epam.aidial.evaluation.data.db.analytics.model.RunPassCount;
 import com.epam.aidial.evaluation.data.db.analytics.repository.EvalSummaryRepository;
 import com.epam.aidial.evaluation.data.db.analytics.repository.RunPassCountRepository;
@@ -397,7 +398,10 @@ public abstract class RunPassCountFunctionalTests extends AbstractMcpFunctionalT
     }
 
     private List<UUID> pageSuites(Collection<UUID> suiteIds, int page, int size) {
-        return runPassCountRepository.findLatestPage(suiteIds, PageRequest.of(page, size)).getContent().stream()
+        return runPassCountRepository
+                .findLatestPage(suiteIds, PageRequest.of(page, size), RunCreatedRange.none())
+                .getContent()
+                .stream()
                 .map(RunPassCount::getTestSuiteId)
                 .toList();
     }
@@ -437,8 +441,8 @@ public abstract class RunPassCountFunctionalTests extends AbstractMcpFunctionalT
         final List<RunPassCount> ranked = runPassCountRepository
                 .findLatestRanked(List.of(suiteId, suiteId), 10)
                 .get(suiteId);
-        final Page<RunPassCount> page =
-                runPassCountRepository.findLatestPage(List.of(suiteId, suiteId), PageRequest.of(0, 10));
+        final Page<RunPassCount> page = runPassCountRepository.findLatestPage(
+                List.of(suiteId, suiteId), PageRequest.of(0, 10), RunCreatedRange.none());
 
         assertThat(ranked).extracting(RunPassCount::getTestSuiteRunId).containsExactly(newer, older);
         assertThat(page.getContent())
@@ -455,8 +459,10 @@ public abstract class RunPassCountFunctionalTests extends AbstractMcpFunctionalT
             seedRun(suite, 1000L, computationId, 100L);
         }
 
-        final Page<RunPassCount> filtered = runPassCountRepository.findLatestPage(suites, PageRequest.of(1, 10));
-        final Page<RunPassCount> unfiltered = runPassCountRepository.findLatestPage(null, PageRequest.of(1, 10));
+        final Page<RunPassCount> filtered =
+                runPassCountRepository.findLatestPage(suites, PageRequest.of(1, 10), RunCreatedRange.none());
+        final Page<RunPassCount> unfiltered =
+                runPassCountRepository.findLatestPage(null, PageRequest.of(1, 10), RunCreatedRange.none());
 
         assertThat(filtered.getContent()).isEmpty();
         assertThat(filtered.getTotalElements()).isEqualTo(3);
@@ -479,7 +485,8 @@ public abstract class RunPassCountFunctionalTests extends AbstractMcpFunctionalT
         final List<UUID> all = List.of(allDeletedSuite, newestDeletedSuite, untouchedSuite);
 
         for (final Collection<UUID> scope : Arrays.<Collection<UUID>>asList(all, null)) {
-            final Page<RunPassCount> page = runPassCountRepository.findLatestPage(scope, PageRequest.of(0, 10));
+            final Page<RunPassCount> page =
+                    runPassCountRepository.findLatestPage(scope, PageRequest.of(0, 10), RunCreatedRange.none());
             assertThat(page.getContent())
                     .extracting(RunPassCount::getTestSuiteId)
                     .containsExactlyInAnyOrder(newestDeletedSuite, untouchedSuite);
@@ -506,7 +513,7 @@ public abstract class RunPassCountFunctionalTests extends AbstractMcpFunctionalT
                 .get(suiteId)
                 .getFirst();
         final RunPassCount page = runPassCountRepository
-                .findLatestPage(List.of(suiteId), PageRequest.of(0, 10))
+                .findLatestPage(List.of(suiteId), PageRequest.of(0, 10), RunCreatedRange.none())
                 .getContent()
                 .getFirst();
 
@@ -525,7 +532,8 @@ public abstract class RunPassCountFunctionalTests extends AbstractMcpFunctionalT
             seedRun(suite, 2000L, computationId, 100L);
         }
 
-        final Page<RunPassCount> page = runPassCountRepository.findLatestPage(null, PageRequest.of(0, 10));
+        final Page<RunPassCount> page =
+                runPassCountRepository.findLatestPage(null, PageRequest.of(0, 10), RunCreatedRange.none());
 
         assertThat(page.getContent())
                 .extracting(RunPassCount::getTestSuiteId)
@@ -540,6 +548,86 @@ public abstract class RunPassCountFunctionalTests extends AbstractMcpFunctionalT
         seedRun(suiteId, 1000L, computationId, 100L);
 
         assertThat(runPassCountRepository.findLatestRanked(List.of(suiteId), 0)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a range lists only suites with a run in it, keeps their whole-history latest run and counts them")
+    void rangeSelectsEligibleSuitesOnly() {
+        final UUID inRangeSuite = UUID.randomUUID();
+        final UUID beforeSuite = UUID.randomUUID();
+        final UUID latestOutsideSuite = UUID.randomUUID();
+        seedRun(inRangeSuite, 5000L, computationId, 100L);
+        seedRun(beforeSuite, 1000L, computationId, 100L);
+        seedRun(latestOutsideSuite, 5000L, computationId, 100L);
+        final UUID newestOutside = seedRun(latestOutsideSuite, 9000L, computationId, 100L);
+        final List<UUID> all = List.of(inRangeSuite, beforeSuite, latestOutsideSuite);
+        final RunCreatedRange range = new RunCreatedRange(4000L, 6000L);
+
+        for (final Collection<UUID> scope : Arrays.<Collection<UUID>>asList(all, null)) {
+            final Page<RunPassCount> page = runPassCountRepository.findLatestPage(scope, PageRequest.of(0, 10), range);
+
+            assertThat(page.getContent())
+                    .extracting(RunPassCount::getTestSuiteId)
+                    .containsExactlyInAnyOrder(inRangeSuite, latestOutsideSuite);
+            assertThat(page.getTotalElements()).isEqualTo(2);
+            assertThat(page.getContent().stream()
+                            .filter(r -> r.getTestSuiteId().equals(latestOutsideSuite))
+                            .findFirst()
+                            .orElseThrow()
+                            .getTestSuiteRunId())
+                    .isEqualTo(newestOutside);
+        }
+    }
+
+    @Test
+    @DisplayName("range bounds: from is inclusive, to is exclusive, either may be open")
+    void rangeBoundsAreInclusiveFromExclusiveTo() {
+        final UUID atFrom = UUID.randomUUID();
+        final UUID atTo = UUID.randomUUID();
+        seedRun(atFrom, 4000L, computationId, 100L);
+        seedRun(atTo, 6000L, computationId, 100L);
+
+        final List<UUID> both = suitesIn(new RunCreatedRange(4000L, 6000L));
+        final List<UUID> fromOnly = suitesIn(new RunCreatedRange(6000L, null));
+        final List<UUID> toOnly = suitesIn(new RunCreatedRange(null, 6000L));
+
+        assertThat(both).containsExactly(atFrom);
+        assertThat(fromOnly).containsExactly(atTo);
+        assertThat(toOnly).containsExactly(atFrom);
+    }
+
+    @Test
+    @DisplayName("a deleted run in the range does not make its suite eligible")
+    void deletedRunInRangeDoesNotQualify() {
+        final UUID suite = UUID.randomUUID();
+        seedRun(suite, 1000L, computationId, 100L);
+        runDeletionService.markDeleted(seedRun(suite, 5000L, computationId, 100L));
+
+        assertThat(suitesIn(new RunCreatedRange(4000L, 6000L))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("an unbounded range equals no range, and a range past the end keeps the eligible total")
+    void unboundedRangeAndPagePastTheEnd() {
+        for (int i = 0; i < 3; i++) {
+            seedRun(UUID.randomUUID(), 5000L, computationId, 100L);
+        }
+        seedRun(UUID.randomUUID(), 1000L, computationId, 100L);
+
+        final Page<RunPassCount> unbounded =
+                runPassCountRepository.findLatestPage(null, PageRequest.of(0, 10), RunCreatedRange.none());
+        final Page<RunPassCount> pastEnd =
+                runPassCountRepository.findLatestPage(null, PageRequest.of(1, 10), new RunCreatedRange(4000L, 6000L));
+
+        assertThat(unbounded.getTotalElements()).isEqualTo(4);
+        assertThat(pastEnd.getContent()).isEmpty();
+        assertThat(pastEnd.getTotalElements()).isEqualTo(3);
+    }
+
+    private List<UUID> suitesIn(RunCreatedRange range) {
+        return runPassCountRepository.findLatestPage(null, PageRequest.of(0, 10), range).getContent().stream()
+                .map(RunPassCount::getTestSuiteId)
+                .toList();
     }
 
     private UUID startRun(UUID testSuiteId) {

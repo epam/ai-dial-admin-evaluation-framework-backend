@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.epam.aidial.evaluation.constants.AnalyticsConstants;
 import com.epam.aidial.evaluation.data.db.analytics.model.MetricScoreResult;
+import com.epam.aidial.evaluation.data.db.analytics.model.RunCreatedRange;
 import com.epam.aidial.evaluation.data.db.analytics.model.TestCaseEvalScore;
 import com.epam.aidial.evaluation.data.db.analytics.model.TestCaseMetricScoreAggregated;
 import com.epam.aidial.evaluation.data.db.analytics.model.WeeklySuiteHealth;
@@ -278,7 +279,10 @@ public abstract class RunDeletionFunctionalTests {
     }
 
     private List<UUID> latestPageRunIds(UUID suiteId) {
-        return runPassCountRepository.findLatestPage(List.of(suiteId), PageRequest.of(0, 100)).getContent().stream()
+        return runPassCountRepository
+                .findLatestPage(List.of(suiteId), PageRequest.of(0, 100), RunCreatedRange.none())
+                .getContent()
+                .stream()
                 .map(r -> r.getTestSuiteRunId())
                 .toList();
     }

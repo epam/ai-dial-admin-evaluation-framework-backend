@@ -12,6 +12,7 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.constraints.PositiveOrZero;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -41,7 +42,12 @@ public class SuiteRunTrendController {
                     + " type and evaluatee as they are now, its latest runs (at most 10, oldest first, each at its"
                     + " latest computation, with pass rate and counts), the latest and previous pass rates and"
                     + " their delta. Deleted runs are excluded. Takes the `filter` of the test suite list; the"
-                    + " order and total always cover every matching suite. There is no `sort` parameter.")
+                    + " order and total always cover every matching suite. The optional `from` / `to` range"
+                    + " (epoch milliseconds, `from` inclusive, `to` exclusive) on run creation time only selects"
+                    + " which suites are listed: a suite is listed when it has a recorded completed run created"
+                    + " in the range; its runs, pass rates, delta and the order still cover all its runs, and"
+                    + " suites without a run in the range are excluded from the total. There is no `sort`"
+                    + " parameter.")
     @ApiResponse(
             responseCode = "200",
             description = "Page of suite run trends",
@@ -49,12 +55,29 @@ public class SuiteRunTrendController {
                     @Content(
                             mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = PageResponseDto.class)))
-    @ApiResponse(responseCode = "400", description = "Invalid `page`, `size` or `filter`")
+    @ApiResponse(
+            responseCode = "400",
+            description = "Invalid `page`, `size`, `filter`, `from` or `to` (negative, or `from` not before `to`)")
     public PageResponseDto<SuiteRunTrendDto> getRunTrends(
             @Parameter(description = "Page number") @RequestParam(required = false) Integer page,
             @Parameter(description = "Page size") @RequestParam(required = false) Integer size,
-            @Parameter(description = "Filter conditions") @FilterParam List<String> filter) {
+            @Parameter(description = "Filter conditions") @FilterParam List<String> filter,
+            @Parameter(
+                            description = "Only list suites that have a completed run created at or after this"
+                                    + " time (epoch milliseconds, inclusive); the runs shown are not restricted",
+                            example = "1767225600000")
+                    @RequestParam(required = false)
+                    @PositiveOrZero
+                    Long from,
+            @Parameter(
+                            description = "Only list suites that have a completed run created before this time"
+                                    + " (epoch milliseconds, exclusive); must be greater than `from` when both"
+                                    + " are given; the runs shown are not restricted",
+                            example = "1767229200000")
+                    @RequestParam(required = false)
+                    @PositiveOrZero
+                    Long to) {
         return suiteRunTrendService.getTrends(
-                paginationParamResolver.resolvePage(page), paginationParamResolver.resolveSize(size), filter);
+                paginationParamResolver.resolvePage(page), paginationParamResolver.resolveSize(size), filter, from, to);
     }
 }

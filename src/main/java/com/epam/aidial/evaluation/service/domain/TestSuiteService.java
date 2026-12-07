@@ -206,7 +206,7 @@ public class TestSuiteService {
                     expectedVersion);
         }
 
-        validateSuiteTypeImmutability(existing, testSuiteRequestDto);
+        validateSuiteTypeChangeAllowed(existing, testSuiteRequestDto);
         validatePrivateRebindNotForbidden(existing.getDatasetId(), testSuiteRequestDto.getDatasetId());
         validateTargetPrivateDatasetFree(existing.getDatasetId(), testSuiteRequestDto.getDatasetId());
         testSuiteRequestValidator.validateSuiteTypeFields(testSuiteRequestDto);
@@ -501,12 +501,13 @@ public class TestSuiteService {
     }
 
     /**
-     * Rejects update if suiteType is changed.
+     * Rejects a suiteType change unless both types are HTTP suites (DEPLOYMENT {@code <->} ROUTE), which share the
+     * same configuration shape and differ only in the target reference. MCP_TOOL suites stay immutable.
      */
-    private void validateSuiteTypeImmutability(TestSuite existing, TestSuiteRequestDto dto) {
+    private void validateSuiteTypeChangeAllowed(TestSuite existing, TestSuiteRequestDto dto) {
         SuiteType existingType = existing.getSuiteType();
         SuiteType requestType = dto.getSuiteType();
-        if (existingType != requestType) {
+        if (existingType != requestType && !(existingType.isHttp() && requestType.isHttp())) {
             throw new ValidationException("Suite type cannot be changed. Current: " + existingType.getValue()
                     + ", requested: " + requestType.getValue());
         }

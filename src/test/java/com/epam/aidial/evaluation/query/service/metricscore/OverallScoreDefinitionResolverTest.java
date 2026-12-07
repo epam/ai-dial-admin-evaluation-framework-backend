@@ -32,8 +32,8 @@ class OverallScoreDefinitionResolverTest {
             new OverallScoreDefinitionResolver(builtInStatistics, objectMapper);
 
     @Test
-    @DisplayName("Mean composes divide(add(avg(f1), avg(f2)), 2) over test_case_metric_scores, directly, for "
-            + "the run's discovered metric keys")
+    @DisplayName("Mean divides add(avg(f1), avg(f2)) by nullif(add(present(f1), present(f2)), 0) over "
+            + "test_case_metric_scores, so a metric absent from the scope is left out of the denominator")
     void resolvesMeanOverTwoFields() {
         StructuredQuery result =
                 resolver.resolve(new Mean(), List.of("A.score", "B.score"), MetricScoreAggregation.AVG);
@@ -41,27 +41,33 @@ class OverallScoreDefinitionResolverTest {
         Expr expected = new FnExpr(
                 "divide",
                 false,
-                List.of(new FnExpr("add", false, List.of(avg("A.score"), avg("B.score"))), decimal("2")));
+                List.of(
+                        new FnExpr("add", false, List.of(avg("A.score"), avg("B.score"))),
+                        nullIfZero(new FnExpr("add", false, List.of(present("A.score"), present("B.score"))))));
         assertThat(result)
                 .isEqualTo(builtInStatistics.aggregateSelecting(
                         MetricScoreConstants.ENTITY_TEST_CASE_METRIC_SCORES, expected));
     }
 
     @Test
-    @DisplayName("Mean degenerates to a single metric's average for a single-field run")
+    @DisplayName("Mean degenerates to a single metric's average (NULL when it is absent) for a single-field run")
     void resolvesMeanOverSingleField() {
         StructuredQuery result = resolver.resolve(new Mean(), List.of("A.score"), MetricScoreAggregation.AVG);
 
-        Expr expected =
-                new FnExpr("divide", false, List.of(new FnExpr("add", false, List.of(avg("A.score"))), decimal("1")));
+        Expr expected = new FnExpr(
+                "divide",
+                false,
+                List.of(
+                        new FnExpr("add", false, List.of(avg("A.score"))),
+                        nullIfZero(new FnExpr("add", false, List.of(present("A.score"))))));
         assertThat(result)
                 .isEqualTo(builtInStatistics.aggregateSelecting(
                         MetricScoreConstants.ENTITY_TEST_CASE_METRIC_SCORES, expected));
     }
 
     @Test
-    @DisplayName("WeightedMean composes divide(add(multiply(w, avg(m)), ...), add(w, ...)) over "
-            + "test_case_metric_scores, combining duplicate terms")
+    @DisplayName("WeightedMean divides add(multiply(w, avg(m)), ...) by nullif(add(multiply(w, present(m)), ...), 0) "
+            + "over test_case_metric_scores, combining duplicate terms")
     void resolvesWeightedMeanWithDuplicateTerm() {
         WeightedMean weightedMean = new WeightedMean(List.of(
                 new WeightedMetric("A", "score", new BigDecimal("1.0")),
@@ -72,6 +78,8 @@ class OverallScoreDefinitionResolverTest {
 
         Expr avgA = avg("A.score");
         Expr avgB = avg("B.score");
+        Expr presentA = present("A.score");
+        Expr presentB = present("B.score");
         Expr expected = new FnExpr(
                 "divide",
                 false,
@@ -83,7 +91,13 @@ class OverallScoreDefinitionResolverTest {
                                         new FnExpr("multiply", false, List.of(decimal("1.0"), avgA)),
                                         new FnExpr("multiply", false, List.of(decimal("1.0"), avgA)),
                                         new FnExpr("multiply", false, List.of(decimal("2.0"), avgB)))),
-                        new FnExpr("add", false, List.of(decimal("1.0"), decimal("1.0"), decimal("2.0")))));
+                        nullIfZero(new FnExpr(
+                                "add",
+                                false,
+                                List.of(
+                                        new FnExpr("multiply", false, List.of(decimal("1.0"), presentA)),
+                                        new FnExpr("multiply", false, List.of(decimal("1.0"), presentA)),
+                                        new FnExpr("multiply", false, List.of(decimal("2.0"), presentB)))))));
         assertThat(result)
                 .isEqualTo(builtInStatistics.aggregateSelecting(
                         MetricScoreConstants.ENTITY_TEST_CASE_METRIC_SCORES, expected));
@@ -121,11 +135,31 @@ class OverallScoreDefinitionResolverTest {
             FnExpr rawAgg =
                     new FnExpr("avg", false, List.of(new FieldExpr("metric_scores::A.score::" + aggregation.leaf())));
             Expr term = new FnExpr("coalesce", false, List.of(rawAgg, decimal("0")));
-            Expr expected = new FnExpr("divide", false, List.of(new FnExpr("add", false, List.of(term)), decimal("1")));
+            Expr expected = new FnExpr(
+                    "divide",
+                    false,
+                    List.of(
+                            new FnExpr("add", false, List.of(term)),
+                            nullIfZero(new FnExpr("add", false, List.of(present("A.score", aggregation))))));
             assertThat(result)
                     .isEqualTo(builtInStatistics.aggregateSelecting(
                             MetricScoreConstants.ENTITY_TEST_CASE_METRIC_SCORES, expected));
         }
+    }
+
+    private static FnExpr present(String metricKey) {
+        return present(metricKey, MetricScoreAggregation.AVG);
+    }
+
+    private static FnExpr present(String metricKey, MetricScoreAggregation aggregation) {
+        FnExpr count = new FnExpr(
+                "count", false, List.of(new FieldExpr("metric_scores::" + metricKey + "::" + aggregation.leaf())));
+        FnExpr ratio = new FnExpr("divide", false, List.of(count, nullIfZero(count)));
+        return new FnExpr("coalesce", false, List.of(ratio, decimal("0")));
+    }
+
+    private static FnExpr nullIfZero(Expr expr) {
+        return new FnExpr("nullif", false, List.of(expr, decimal("0")));
     }
 
     private static FnExpr avg(String metricKey) {

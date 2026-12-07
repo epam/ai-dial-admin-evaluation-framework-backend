@@ -234,17 +234,17 @@ class MetricScoreComputationExecutorTest {
     }
 
     @Test
-    @DisplayName("Mean overall is computed directly against test_case_metric_scores, coalescing a metric "
-            + "absent from every test case to zero")
-    void meanOverallCoalescesMetricAbsentFromEveryTestCase() {
+    @DisplayName("Mean overall is computed directly against test_case_metric_scores, leaving a metric "
+            + "absent from every test case out of the average")
+    void meanOverallExcludesMetricAbsentFromEveryTestCase() {
         twoMetricFields();
         when(structuredQueryService.execute(any(), any())).thenAnswer(invocation -> {
             final StructuredQuery query = invocation.getArgument(0);
             if ("test_case_metric_scores".equals(query.entity())) {
-                // Accuracy never fired for any test case in the run; SQL avg() over zero rows is NULL,
-                // coalesced to 0 by the resolver's formula (same formula as before this feature, now
-                // evaluated per test case instead of per raw row).
-                return new QueryResultPage(List.of(Map.of("value", 0.3)), null);
+                // Accuracy never fired for any test case in the run; its presence term is 0, so it leaves
+                // the denominator (rather than counting as 0) and the result is just the other metric.
+                // The SQL is mocked here; the real result is covered by the functional tests.
+                return new QueryResultPage(List.of(Map.of("value", 0.6)), null);
             }
             return answer(invocation.getArgument(1), 0.6, 0.8, 0.7);
         });
@@ -252,8 +252,8 @@ class MetricScoreComputationExecutorTest {
         executor.execute(context(new Mean()));
 
         final MetricScoreResult overall = overallResult(captureSaved());
-        // (0.6 + 0) / 2 = 0.3.
-        assertThat(overall.getValue()).isEqualTo(0.3);
+        // (0.6 + 0) / 1 = 0.6.
+        assertThat(overall.getValue()).isEqualTo(0.6);
     }
 
     @Test

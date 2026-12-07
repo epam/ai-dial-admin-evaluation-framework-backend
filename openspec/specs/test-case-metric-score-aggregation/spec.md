@@ -5,7 +5,7 @@ This spec defines the per-test-case, per-computation aggregation of raw eval-sum
 avg/min/max/count per metric, collapsed across every `run_index`/`request_index`/`turn_index` combination
 — into a new `test_case_metric_scores_aggregated` table, computed once after Phase 2's final flush, in chunks of the batch size. This table
 is the data source both `eval-summary-scoring`'s per-test-case score and `metric-score-statistics`'s
-run-level `overall` are rebuilt on top of, so a metric's partial presence no longer skews a score and every
+run-level `overall` are rebuilt on top of, so a metric that ran on only some rows no longer skews a score and every
 test case counts equally regardless of row count.
 
 Status: **Implemented**
@@ -31,7 +31,7 @@ Status: **Implemented**
 - **WHEN** a test case has 8 `test_case_eval_summaries` rows for one computation (2 turns × 2 requests × 2 reruns)
 - **THEN** exactly one `test_case_metric_scores_aggregated` row exists for that `(test_suite_run_id, test_case_id, computation_id)`, with each metric's `avg`/`min`/`max`/`count` computed across all 8 rows
 
-#### Scenario: A metric that never fired for a test case is omitted from the map
+#### Scenario: A metric absent for a test case has no entry in the map
 - **WHEN** a metric has a `condition` that never evaluates to `true` for any of a test case's rows in a computation
 - **THEN** that metric's key is absent from the test case's `metric_scores` JSONB map — never a zero or null entry
 
@@ -43,7 +43,7 @@ Status: **Implemented**
 - **WHEN** a test case has one row where a metric's output value is `null` (e.g. `{"Exact Match": {"exact_match": null}}`, a provider error) and one row where the same metric fires normally with value `1.0`
 - **THEN** that metric's `count` is 2 (not 1), its `avg` is 0.5 (not 1.0), and its `min` is 0
 
-#### Scenario: A row where the metric never fired does not contribute to another row's null sample
+#### Scenario: A row where the metric is absent does not contribute to another row's null sample
 - **WHEN** one row of a test case has a metric's output value as `null` and a second row of the same test case has no key for that metric in `metric_values` at all
 - **THEN** the metric's `count` is 1, reflecting only the null row — the row where the metric is absent contributes nothing
 

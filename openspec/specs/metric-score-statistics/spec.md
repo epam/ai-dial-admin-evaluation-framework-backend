@@ -53,14 +53,13 @@ by a `type` property, with exactly three variants:
   as the unweighted average, **across the run's test cases**, of each metric's per-test-case average
   (`metric_scores::<name>::avg`), rather than an aggregate over raw `eval_summaries` rows: every test case
   contributes exactly one sample per metric it has, regardless of how many turns/requests/reruns produced
-  it. This reuses `OverallScoreDefinitionResolver`'s pre-existing formula and null-handling unchanged — a
-  metric that no test case in the run ever produced a value for is **coalesced to `0`** for its term (not
-  excluded), same as the formula has always done.
+  it. The `eval-summary-scoring` exclusion rule applies at run scope: a metric absent from every test case
+  in the run is excluded from numerator and denominator, while a failed (explicit null) metric
+  still counts as `0`. When all metrics are absent the result is `NULL` and no `overall` result is persisted.
 - **`weighted_mean`** — an explicit, non-empty list of `{metricName, outputField, weight}` entries.
-  Resolved at Phase 3 as `Σ(weight × per-test-case-averaged metric value) / Σweight`, built directly
+  Resolved at Phase 3 as `Σ(weight × per-test-case-averaged metric value) / Σ(weight of metrics present)`, built directly
   against `test_case_metric_scores` the same way as `mean` above (one sample per test case per metric,
-  equally weighted across test cases). A metric/weight entry whose metric no test case in the run ever
-  produced a value for is **coalesced to `0`** for its term, unchanged from the pre-existing formula. The
+  equally weighted across test cases). The
   metric/weight references are not rejected at write time; references without a matching suite metric
   definition produce suite validation warnings (see `test-suites` "Score metric reference validation").
 - **`custom_function`** — a self-contained Structured Query DSL expression, originally authored over the
@@ -80,17 +79,14 @@ by a `type` property, with exactly three variants:
 
 When the column is NULL, `overall` is computed from the built-in **default** (the single metric's
 `avg(:metricField)` over `test_case_metric_scores`, one row per test case, the same source as the per-metric built-in statistics). The default is computed **only when the run
-resolves to exactly one numeric metric field** — `overall` is then that metric's average; with more than one metric the default produces **no** `overall` result.
+resolves to exactly one numeric metric field** — the system binds `:metricField` to that field and `overall` is that metric's average; with more than one metric the default produces **no** `overall` result.
 
 At computation time (Phase 3) the system SHALL resolve the run's `overall` definition from the snapshot
 via an `OverallScoreDefinitionResolver`. For `mean`, `weighted_mean`, and the default, the resolved query SHALL target
 the `test_case_metric_scores` entity (equal per-test-case weighting); for `custom_function`, the resolved query SHALL target `eval_summaries` (per the limitation noted above). In every case computation SHALL happen
 **through the structured-query DSL** (not hardcoded), persisting a single result with `metric_score_name`
 and `metric_name` both equal to `overall`. A non-null definition (any of the three variants) SHALL be
-computed **regardless of metric count**. The default (null column) SHALL be computed **only when the run
-resolves to exactly one numeric metric field** — `overall` is then that metric's average (the system
-binds `:metricField` to the single field); with more than one metric field the default produces **no**
-`overall` result.
+computed **regardless of metric count**; the default (null column) follows the single-metric rule above.
 Status: **Implemented**
 
 #### Scenario: Default overall for a single-metric run
@@ -111,15 +107,19 @@ Status: **Implemented**
 
 #### Scenario: Weighted mean combines an explicit metric/weight list, equally weighted per test case
 - **WHEN** a suite's `overall_score` is `{"type":"weighted_mean","weights":[{metricName, outputField, weight}, ...]}` and a run completes
-- **THEN** an `overall` result is produced equal to `Σ(weight × per-test-case-averaged metric value) / Σweight`, where each test case in the run contributes exactly one sample per metric it has — weights need not already sum to 1; the division normalizes them regardless
+- **THEN** an `overall` result is produced equal to `Σ(weight × per-test-case-averaged metric value) / Σ(weight of metrics present)`, where each test case in the run contributes exactly one sample per metric it has — weights need not already sum to 1; the division normalizes them regardless
 
 #### Scenario: Weighted mean tolerates duplicate metric/weight entries
 - **WHEN** the same `{metricName, outputField}` pair appears in the `weighted_mean` list more than once, each with its own weight
 - **THEN** the terms combine via ordinary arithmetic (equivalent to a single entry with the summed weight), with no special-cased deduplication
 
-#### Scenario: Weighted mean coalesces a metric no test case ever produced to zero
-- **WHEN** a `weighted_mean` definition references a `metricName`/`outputField` that no test case in the run ever produced a value for, alongside at least one other term that IS present for at least one test case
-- **THEN** suite create/update still succeeds (no HTTP 400), the missing entry's term is **coalesced to `0`** in both the numerator and denominator sums (the same formula/semantics as before this change), and the overall `weighted_mean` result is a real number computed from the remaining terms
+#### Scenario: Mean excludes a metric no test case produced a value for, but counts a failed one as zero
+- **WHEN** a suite's `overall_score` is `{"type":"mean"}` with three metrics, one averaging `1.0`, one failed (only explicit-null samples), and one absent because its `condition` skipped it for every test case in the run
+- **THEN** the `overall` result is `0.5` (`(1.0 + 0) / 2`), not `0.333`
+
+#### Scenario: Weighted mean excludes a metric absent from every test case
+- **WHEN** a `weighted_mean` definition references a `metricName`/`outputField` that is absent from every test case in the run, alongside at least one other term that is present for at least one test case
+- **THEN** suite create/update still succeeds (no HTTP 400), the absent entry is **excluded** from both the numerator and the weight sum, and the overall `weighted_mean` result is a real number computed from the remaining terms
 
 #### Scenario: Custom function overall is unaffected by this change, unweighted by test-case row count
 - **WHEN** a suite's `overall_score` is `{"type":"custom_function","expression":{...}}`, whether the expression references only `metric::` fields (e.g. `roc_auc(metric::Label::value, metric::Probability::score)`) or mixes a metric field with a non-metric one (e.g. `roc_auc(data::y, metric::Classifier::probability)`), and a run completes with test cases of uneven row counts

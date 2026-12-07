@@ -41,7 +41,9 @@ public class TestSuiteMetricDefinitionResponseDto {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @Schema(
             description = "Optional JSONata condition gating whether this metric runs per turn; "
-                    + "omitted when unconditional.",
+                    + "omitted when unconditional. A metric skipped for a whole test case, or for every test "
+                    + "case of a run, is excluded from that test case's score and the run overall "
+                    + "(it does not count as 0).",
             example = "turn.last")
     private String condition;
 

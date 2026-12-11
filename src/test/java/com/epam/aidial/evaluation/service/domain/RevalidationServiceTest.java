@@ -73,9 +73,6 @@ class RevalidationServiceTest {
     private SuiteValidationService suiteValidationService;
 
     @Mock
-    private TestSuiteMetricDefinitionService testSuiteMetricDefinitionService;
-
-    @Mock
     private RevalidationProperties revalidationProperties;
 
     @Mock
@@ -95,7 +92,6 @@ class RevalidationServiceTest {
         ObjectMapper objectMapper = new ObjectMapper();
         JsonbMapper jsonbMapper = new JsonbMapper(objectMapper, new RunnerJsonbMapper(objectMapper));
         ValidationWarningsSerializer warningsSerializer = new ValidationWarningsSerializer(objectMapper);
-        ResponseColumnUnionResolver responseColumnUnionResolver = new ResponseColumnUnionResolver(jsonbMapper);
         TestCaseTurnsCsvSerializer testCaseTurnsSerializer = new TestCaseTurnsCsvSerializer(objectMapper);
         service = new RevalidationService(
                 revalidationTaskRepository,
@@ -104,15 +100,13 @@ class RevalidationServiceTest {
                 datasetRepository,
                 testCaseValidationService,
                 suiteValidationService,
-                testSuiteMetricDefinitionService,
                 jsonbMapper,
                 revalidationProperties,
                 warningsSerializer,
                 testCaseTurnsSerializer,
                 schemaChangeCoercer,
                 durableWarningMerger,
-                clock,
-                responseColumnUnionResolver);
+                clock);
 
         lenient().when(revalidationProperties.getBatchSize()).thenReturn(50);
         lenient().when(revalidationProperties.getTimeoutMinutes()).thenReturn(5);
@@ -214,9 +208,7 @@ class RevalidationServiceTest {
 
         service.runDatasetRevalidation(taskId, datasetId);
 
-        // Per-suite Phase 2 work for both
-        verify(testSuiteMetricDefinitionService).revalidateAllForSuite(eq(suiteA), any(), any());
-        verify(testSuiteMetricDefinitionService).revalidateAllForSuite(eq(suiteB), any(), any());
+        // Per-suite Phase 2 work for both (suite wiring only: metrics are validated per suite on read)
         verify(testSuiteRepository).updateValidation(eq(suiteA), eq(true), any(), anyLong());
         verify(testSuiteRepository).updateValidation(eq(suiteB), eq(true), any(), anyLong());
 
@@ -267,57 +259,16 @@ class RevalidationServiceTest {
         service.runDatasetRevalidation(taskId, datasetId);
 
         // suiteA and suiteC are fully revalidated despite suiteB throwing
-        verify(testSuiteMetricDefinitionService).revalidateAllForSuite(eq(suiteA), any(), any());
-        verify(testSuiteMetricDefinitionService).revalidateAllForSuite(eq(suiteC), any(), any());
         verify(testSuiteRepository).updateValidation(eq(suiteA), eq(true), any(), anyLong());
         verify(testSuiteRepository).updateValidation(eq(suiteC), eq(false), any(), anyLong());
 
-        // suiteB skipped past the throw — no metric-def revalidation, no updateValidation call
-        verify(testSuiteMetricDefinitionService, never()).revalidateAllForSuite(eq(suiteB), any(), any());
+        // suiteB skipped past the throw — no updateValidation call
         verify(testSuiteRepository, never()).updateValidation(eq(suiteB), anyBoolean(), any(), anyLong());
 
         // The dataset-level task still ends COMPLETED — per-suite failures are isolated and logged
         verify(revalidationTaskRepository, atLeast(1)).update(any());
         assertThat(task.getStatus()).isEqualTo(RevalidationStatus.COMPLETED.name());
     }
-
-    @Test
-    @DisplayName("Phase 2: an exception inside revalidateAllForSuite does NOT abort other suites")
-    void phase2_metricRevalidationFailure_doesNotAbortOthers() {
-        RevalidationTask task = pendingTask(0);
-        when(revalidationTaskRepository.findById(taskId)).thenReturn(Optional.of(task));
-        Dataset dataset = Dataset.builder().id(datasetId).testCaseSchema("[]").build();
-        when(datasetRepository.findById(datasetId)).thenReturn(Optional.of(dataset));
-
-        UUID suiteA = UUID.randomUUID();
-        UUID suiteB = UUID.randomUUID();
-        TestSuite tsA = TestSuite.builder().id(suiteA).responseColumns("[]").build();
-        TestSuite tsB = TestSuite.builder().id(suiteB).responseColumns("[]").build();
-        when(testSuiteRepository.findSuitesReferencingDataset(datasetId)).thenReturn(List.of(tsA, tsB));
-
-        when(suiteValidationService.validateSuite(any(TestSuite.class), any()))
-                .thenReturn(ValidationResult.builder()
-                        .valid(true)
-                        .warnings(List.of())
-                        .build());
-
-        // suiteA's metric-def revalidation throws — suiteB still runs
-        org.mockito.Mockito.doThrow(new RuntimeException("metric-boom"))
-                .when(testSuiteMetricDefinitionService)
-                .revalidateAllForSuite(eq(suiteA), any(), any());
-
-        service.runDatasetRevalidation(taskId, datasetId);
-
-        // suiteB completed normally
-        verify(testSuiteMetricDefinitionService).revalidateAllForSuite(eq(suiteB), any(), any());
-        verify(testSuiteRepository).updateValidation(eq(suiteB), eq(true), any(), anyLong());
-        // suiteA's updateValidation was skipped because metric-def reval threw before reaching it
-        verify(testSuiteRepository, never()).updateValidation(eq(suiteA), anyBoolean(), any(), anyLong());
-    }
-
-    // -----------------------------------------------------------------------
-    // Phase 1 — concurrent edit handling
-    // -----------------------------------------------------------------------
 
     @Test
     @DisplayName("Phase 1: when data was concurrently edited (updateDataIfUnchanged returns 0), test case is skipped")

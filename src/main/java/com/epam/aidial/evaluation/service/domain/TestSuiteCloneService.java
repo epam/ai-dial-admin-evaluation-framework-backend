@@ -2,13 +2,10 @@ package com.epam.aidial.evaluation.service.domain;
 
 import static com.epam.aidial.evaluation.data.db.transaction.timestamp.TransactionTimestampContext.TRANSACTION_TIMESTAMP_KEY;
 
-import com.epam.aidial.evaluation.configuration.properties.validation.RevalidationProperties;
 import com.epam.aidial.evaluation.data.db.model.Dataset;
 import com.epam.aidial.evaluation.data.db.model.DatasetVisibility;
 import com.epam.aidial.evaluation.data.db.model.TestSuite;
-import com.epam.aidial.evaluation.data.db.model.TestSuiteMetricDefinition;
 import com.epam.aidial.evaluation.data.db.repository.DatasetRepository;
-import com.epam.aidial.evaluation.data.db.repository.TestSuiteMetricDefinitionRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteRepository;
 import com.epam.aidial.evaluation.runner.config.logging.LogExecution;
 import com.epam.aidial.evaluation.runner.dto.FieldDefinitionDto;
@@ -24,11 +21,9 @@ import com.epam.aidial.evaluation.service.domain.exception.EntityNotFoundExcepti
 import com.epam.aidial.evaluation.service.domain.exception.UniqueConstraintViolationDetector;
 import com.epam.aidial.evaluation.service.domain.mapper.TestSuiteMapper;
 import java.time.Clock;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
-import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -41,7 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Clones a test suite's execution-time configuration. Test cases are NOT copied — they remain
  * owned by the dataset shared between the source and clone (or a different dataset if the user
  * overrides {@code datasetId}). Suite-level DIAL files referenced by {@code requestTemplate},
- * {@code inputBindings}, {@code argumentTemplate}, and TSMD bindings are copied to the new
+ * {@code inputBindings}, {@code argumentTemplate}, and metric definition bindings are copied to the new
  * suite's bucket; test-case-scoped files are not in scope. Post-clone validation is synchronous
  * only — no async {@code RevalidationTask} is spawned.
  */
@@ -51,8 +46,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class TestSuiteCloneService {
 
     private final TestSuiteRepository testSuiteRepository;
-    private final TestSuiteMetricDefinitionRepository testSuiteMetricDefinitionRepository;
-    private final TestSuiteMetricDefinitionService testSuiteMetricDefinitionService;
+    private final MetricSetCloneService metricSetCloneService;
     private final DatasetRepository datasetRepository;
     private final DatasetCloneService datasetCloneService;
     private final FileService fileService;
@@ -60,18 +54,15 @@ public class TestSuiteCloneService {
     private final SuiteValidationService suiteValidationService;
     private final DatasetSchemaProvider datasetSchemaProvider;
     private final AuthorResolver authorResolver;
-    private final RevalidationProperties revalidationProperties;
     private final Clock clock;
     private final EndpointSchemaRefResolver endpointSchemaRefResolver;
     private final ValidationWarningsSerializer warningsSerializer;
-    private final ResponseColumnUnionResolver responseColumnUnionResolver;
     private final TestSuiteRequestValidator testSuiteRequestValidator;
     private final TransactionTemplate transactionTemplate;
 
     public TestSuiteCloneService(
             TestSuiteRepository testSuiteRepository,
-            TestSuiteMetricDefinitionRepository testSuiteMetricDefinitionRepository,
-            TestSuiteMetricDefinitionService testSuiteMetricDefinitionService,
+            MetricSetCloneService metricSetCloneService,
             DatasetRepository datasetRepository,
             DatasetCloneService datasetCloneService,
             FileService fileService,
@@ -79,16 +70,13 @@ public class TestSuiteCloneService {
             SuiteValidationService suiteValidationService,
             DatasetSchemaProvider datasetSchemaProvider,
             AuthorResolver authorResolver,
-            RevalidationProperties revalidationProperties,
             @Qualifier("metaTransactionManager") PlatformTransactionManager transactionManager,
             Clock clock,
             EndpointSchemaRefResolver endpointSchemaRefResolver,
             ValidationWarningsSerializer warningsSerializer,
-            ResponseColumnUnionResolver responseColumnUnionResolver,
             TestSuiteRequestValidator testSuiteRequestValidator) {
         this.testSuiteRepository = testSuiteRepository;
-        this.testSuiteMetricDefinitionRepository = testSuiteMetricDefinitionRepository;
-        this.testSuiteMetricDefinitionService = testSuiteMetricDefinitionService;
+        this.metricSetCloneService = metricSetCloneService;
         this.datasetRepository = datasetRepository;
         this.datasetCloneService = datasetCloneService;
         this.fileService = fileService;
@@ -96,11 +84,9 @@ public class TestSuiteCloneService {
         this.suiteValidationService = suiteValidationService;
         this.datasetSchemaProvider = datasetSchemaProvider;
         this.authorResolver = authorResolver;
-        this.revalidationProperties = revalidationProperties;
         this.clock = clock;
         this.endpointSchemaRefResolver = endpointSchemaRefResolver;
         this.warningsSerializer = warningsSerializer;
-        this.responseColumnUnionResolver = responseColumnUnionResolver;
         this.testSuiteRequestValidator = testSuiteRequestValidator;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
@@ -139,6 +125,10 @@ public class TestSuiteCloneService {
             throw new EntityNotFoundException("Dataset for override not found by id: " + datasetIdOverride);
         }
 
+        // Resolve (and validate) the Metric Sets the clone gets before any file copy or write.
+        final MetricSetCloneService.SuiteCloneSets metricSets =
+                metricSetCloneService.planSuiteClone(sourceId, dto.getMetricSetIds());
+
         final UUID newSuiteId = UUID.randomUUID();
         final String createdBy = authorResolver.getCreatedBy(jwt);
 
@@ -164,13 +154,10 @@ public class TestSuiteCloneService {
             */
             final UUID datasetToValidateAgainst =
                     clonePrivateDataset ? sourceDataset.getId() : newSuiteEntity.getDatasetId();
-            applySuiteValidation(newSuiteEntity, datasetToValidateAgainst, sourceId);
-
-            final var tsmdRevalidation =
-                    decideOnTsmdRevalidation(dto, datasetIdOverride, sourceDatasetId, datasetToValidateAgainst);
+            applySuiteValidation(newSuiteEntity, datasetToValidateAgainst, metricSets);
 
             final long cloneTimestamp = clock.millis();
-            executeDbWrites(
+            final List<UUID> attachedSetIds = executeDbWrites(
                     newSuiteEntity,
                     sourceId,
                     newSuiteEntity.getId(),
@@ -178,11 +165,11 @@ public class TestSuiteCloneService {
                     clonePrivateDataset ? sourceDataset : null,
                     newDatasetId,
                     createdBy,
-                    tsmdRevalidation);
+                    metricSets);
 
             cloneSucceeded = true;
             return TestSuiteUpdateResultDto.builder()
-                    .suite(testSuiteMapper.toDto(newSuiteEntity))
+                    .suite(testSuiteMapper.toDto(newSuiteEntity, attachedSetIds))
                     .revalidationTask(null)
                     .build();
         } catch (DataIntegrityViolationException ex) {
@@ -201,27 +188,6 @@ public class TestSuiteCloneService {
         }
     }
 
-    private @NonNull TsmdRevalidationDecision decideOnTsmdRevalidation(
-            TestSuiteCloneRequestDto dto, UUID datasetIdOverride, UUID sourceDatasetId, UUID datasetToValidateAgainst) {
-        // TSMD revalidation is required only when an override can change a TSMD validation input:
-        // a differing datasetId (possibly different testCaseSchema) or a responseColumns override.
-        // Otherwise, every validation input matches the source and the source verdict is copied verbatim.
-        final boolean tsmdRevalidationRequired =
-                (datasetIdOverride != null && !datasetIdOverride.equals(sourceDatasetId))
-                        || dto.getResponseColumns() != null;
-
-        // Raw testCaseSchema JSON for the resolved dataset; needed only on the recompute path
-        // (revalidateAllForSuite consumes the raw String). The source dataset's schema is the
-        // clone's schema for a private auto-clone (copied verbatim).
-        final String tsmdRevalidationSchemaJson = tsmdRevalidationRequired && datasetToValidateAgainst != null
-                ? datasetRepository
-                        .findById(datasetToValidateAgainst)
-                        .map(Dataset::getTestCaseSchema)
-                        .orElse(null)
-                : null;
-        return new TsmdRevalidationDecision(tsmdRevalidationRequired, tsmdRevalidationSchemaJson);
-    }
-
     /**
      * Applies synchronous suite-level validation against the dataset schema identified by
      * {@code schemaDatasetId}. When auto-cloning a PRIVATE dataset the cloned row does not exist yet,
@@ -234,10 +200,12 @@ public class TestSuiteCloneService {
      * request #0's overrides plus the inherited (file-ref-rewritten) {@code additionalRequests} — so a
      * clone that would 400 on create/update (cross-request duplicate columns, union cap, reserved
      * names, oversized templates/bindings) also 400s here instead of silently persisting an invalid
-     * suite. Soft validation ({@code SuiteValidationService}) runs afterwards; the clone receives exactly the
-     * source suite's metric definition names, so score metric references are checked against those.
+     * suite. Soft validation ({@code SuiteValidationService}) runs afterwards; the clone receives the metric
+     * definitions of its planned Metric Sets (the source's, unless {@code metricSetIds} overrides them), so score
+     * metric references are checked against those names.
      */
-    private void applySuiteValidation(TestSuite entity, UUID schemaDatasetId, UUID sourceId) {
+    private void applySuiteValidation(
+            TestSuite entity, UUID schemaDatasetId, MetricSetCloneService.SuiteCloneSets metricSets) {
         TestSuiteRequestDto dto = testSuiteMapper.toRequestDto(entity);
 
         testSuiteRequestValidator.validateSuiteTypeFields(dto);
@@ -266,19 +234,21 @@ public class TestSuiteCloneService {
         ValidationResult result = suiteValidationService.withScoreReferences(
                 suiteValidationService.validateSuite(dto, null, datasetSchema),
                 entity,
-                testSuiteMetricDefinitionService.findNamesByTestSuiteId(sourceId));
+                metricSetCloneService.namesOf(metricSets));
 
         entity.setValid(result.isValid());
         entity.setValidationWarnings(warningsSerializer.serializeWarnings(result.getWarnings()));
     }
 
     /**
-     * Executes suite + TSMD writes in a single transaction. The test-case copy loop is gone —
-     * test cases are owned by the dataset and are shared between source and clone (no rows copied,
-     * no file-ref rewriting in test-case data). TSMD bindings still carry suite-scoped file refs
-     * which are rewritten from source-suite paths to new-suite paths.
+     * Executes the suite row and Metric Set writes in a single transaction: PUBLIC sets are attached by
+     * reference, the source's PRIVATE set is copied into a new private set of the clone with suite file
+     * references rewritten from the source suite's path to the new suite's path. Test cases are owned by the
+     * dataset and shared between source and clone, so none are copied.
+     *
+     * @return the ids of every Metric Set attached to the clone
      */
-    private void executeDbWrites(
+    private List<UUID> executeDbWrites(
             TestSuite newSuiteEntity,
             UUID sourceId,
             UUID newId,
@@ -286,10 +256,9 @@ public class TestSuiteCloneService {
             Dataset datasetToClone,
             UUID newDatasetId,
             String createdBy,
-            TsmdRevalidationDecision tsmdRevalidation) {
+            MetricSetCloneService.SuiteCloneSets metricSets) {
         String sourcePrefix = "@ef/suites/" + sourceId + "/";
         String targetPrefix = "@ef/suites/" + newId + "/";
-        int batchSize = revalidationProperties.getBatchSize();
 
         boolean timestampBound = false;
         if (!TransactionSynchronizationManager.hasResource(TRANSACTION_TIMESTAMP_KEY)) {
@@ -297,7 +266,7 @@ public class TestSuiteCloneService {
             timestampBound = true;
         }
         try {
-            transactionTemplate.execute(status -> {
+            return transactionTemplate.execute(status -> {
                 // 5pre: When auto-cloning, clone the dataset + its test cases first (joins this tx).
                 if (datasetToClone != null) {
                     datasetCloneService.cloneRowAndTestCases(
@@ -313,41 +282,8 @@ public class TestSuiteCloneService {
                 // 5a: Insert new suite
                 testSuiteRepository.createWithId(newSuiteEntity, cloneTimestamp);
 
-                // 5b: Paginated TSMD copy
-                int offset = 0;
-                while (true) {
-                    List<TestSuiteMetricDefinition> sourceBatch =
-                            testSuiteMetricDefinitionRepository.findBatchByTestSuiteId(sourceId, offset, batchSize);
-                    if (sourceBatch.isEmpty()) {
-                        break;
-                    }
-                    List<TestSuiteMetricDefinition> clonedTsmds = new ArrayList<>(sourceBatch.size());
-                    for (TestSuiteMetricDefinition tsmd : sourceBatch) {
-                        final var cloned = TestSuiteMetricDefinition.builder()
-                                .id(UUID.randomUUID())
-                                .testSuiteId(newId)
-                                .metricDeclarationId(tsmd.getMetricDeclarationId())
-                                .metricDeclarationVersionId(tsmd.getMetricDeclarationVersionId())
-                                .name(tsmd.getName())
-                                .configBindings(rewriteRef(tsmd.getConfigBindings(), sourcePrefix, targetPrefix))
-                                .inputBindings(rewriteRef(tsmd.getInputBindings(), sourcePrefix, targetPrefix))
-                                .condition(tsmd.getCondition())
-                                .enabled(tsmd.isEnabled())
-                                .valid(!tsmdRevalidation.required() && tsmd.isValid())
-                                .validationWarnings(tsmdRevalidation.required() ? "[]" : tsmd.getValidationWarnings())
-                                .build();
-                        clonedTsmds.add(cloned);
-                    }
-                    testSuiteMetricDefinitionRepository.batchInsert(clonedTsmds, cloneTimestamp);
-                    offset += sourceBatch.size();
-                }
-
-                if (tsmdRevalidation.required()) {
-                    testSuiteMetricDefinitionService.revalidateAllForSuite(
-                            newId, tsmdRevalidation.schema(), responseColumnUnionResolver.unionJson(newSuiteEntity));
-                }
-
-                return null;
+                // 5b: Attach PUBLIC sets, copy the PRIVATE set (collision-checked across the resulting sets)
+                return metricSetCloneService.applySuiteClone(metricSets, newId, sourcePrefix, targetPrefix, createdBy);
             });
         } finally {
             if (timestampBound) {
@@ -355,13 +291,4 @@ public class TestSuiteCloneService {
             }
         }
     }
-
-    private static String rewriteRef(String value, String sourcePrefix, String targetPrefix) {
-        if (value == null) {
-            return null;
-        }
-        return value.replace(sourcePrefix, targetPrefix);
-    }
-
-    private record TsmdRevalidationDecision(boolean required, String schema) {}
 }

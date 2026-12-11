@@ -19,7 +19,7 @@ public class AggregatedMetricDefinitionRowMapper implements RowMapper<Aggregated
         return AggregatedMetricDefinition.builder()
                 // metric definition
                 .id(UUID.fromString(rs.getString("id")))
-                .testSuiteId(UUID.fromString(rs.getString("test_suite_id")))
+                .metricSetId(UUID.fromString(rs.getString("metric_set_id")))
                 .metricDeclarationId(UUID.fromString(rs.getString("metric_declaration_id")))
                 .metricDeclarationVersionId(UUID.fromString(rs.getString("metric_declaration_version_id")))
                 .name(rs.getString("name"))

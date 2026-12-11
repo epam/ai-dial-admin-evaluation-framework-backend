@@ -13,7 +13,14 @@ import lombok.NoArgsConstructor;
 public class TestSuiteMetricDefinition {
 
     private UUID id;
+    /** The owning Metric Set (persisted). */
+    private UUID metricSetId;
+    /**
+     * Transient suite context: set only by suite-scoped reads to the suite that was asked for (a suite reads
+     * the union of its attached sets); never persisted and null for set-scoped reads.
+     */
     private UUID testSuiteId;
+
     private UUID metricDeclarationId;
     private UUID metricDeclarationVersionId;
     private String name;

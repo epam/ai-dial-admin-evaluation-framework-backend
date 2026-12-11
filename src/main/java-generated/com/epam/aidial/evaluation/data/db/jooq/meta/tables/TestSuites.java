@@ -8,7 +8,8 @@ import com.epam.aidial.evaluation.data.db.jooq.meta.Indexes;
 import com.epam.aidial.evaluation.data.db.jooq.meta.Keys;
 import com.epam.aidial.evaluation.data.db.jooq.meta.Meta;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.Datasets.DatasetsPath;
-import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteMetricDefinitions.TestSuiteMetricDefinitionsPath;
+import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricSets.MetricSetsPath;
+import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteMetricSets.TestSuiteMetricSetsPath;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteRuns.TestSuiteRunsPath;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.records.TestSuitesRecord;
 
@@ -296,17 +297,17 @@ public class TestSuites extends TableImpl<TestSuitesRecord> {
         return _datasets;
     }
 
-    private transient TestSuiteMetricDefinitionsPath _testSuiteMetricDefinitions;
+    private transient TestSuiteMetricSetsPath _testSuiteMetricSets;
 
     /**
      * Get the implicit to-many join path to the
-     * <code>meta.test_suite_metric_definitions</code> table
+     * <code>meta.test_suite_metric_sets</code> table
      */
-    public TestSuiteMetricDefinitionsPath testSuiteMetricDefinitions() {
-        if (_testSuiteMetricDefinitions == null)
-            _testSuiteMetricDefinitions = new TestSuiteMetricDefinitionsPath(this, null, Keys.TEST_SUITE_METRIC_DEFINITIONS__FK_TSMD_TEST_SUITE.getInverseKey());
+    public TestSuiteMetricSetsPath testSuiteMetricSets() {
+        if (_testSuiteMetricSets == null)
+            _testSuiteMetricSets = new TestSuiteMetricSetsPath(this, null, Keys.TEST_SUITE_METRIC_SETS__FK_TSMS_TEST_SUITE.getInverseKey());
 
-        return _testSuiteMetricDefinitions;
+        return _testSuiteMetricSets;
     }
 
     private transient TestSuiteRunsPath _testSuiteRuns;
@@ -320,6 +321,14 @@ public class TestSuites extends TableImpl<TestSuitesRecord> {
             _testSuiteRuns = new TestSuiteRunsPath(this, null, Keys.TEST_SUITE_RUNS__TEST_SUITE_RUNS_TEST_SUITE_ID_FKEY.getInverseKey());
 
         return _testSuiteRuns;
+    }
+
+    /**
+     * Get the implicit many-to-many join path to the
+     * <code>meta.metric_sets</code> table
+     */
+    public MetricSetsPath metricSets() {
+        return testSuiteMetricSets().metricSets();
     }
 
     @Override

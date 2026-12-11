@@ -10,6 +10,7 @@ import com.epam.aidial.evaluation.service.domain.TestSuiteCloneService;
 import com.epam.aidial.evaluation.service.domain.TestSuiteService;
 import com.epam.aidial.evaluation.service.domain.dto.DatasetDetachRequestDto;
 import com.epam.aidial.evaluation.service.domain.dto.TestSuiteDeleteResponseDto;
+import com.epam.aidial.evaluation.service.domain.dto.TestSuiteMetricSetsRequestDto;
 import com.epam.aidial.evaluation.service.domain.dto.TestSuiteRequestDto;
 import com.epam.aidial.evaluation.service.domain.exception.ValidationException;
 import com.epam.aidial.evaluation.web.pagination.FilterParam;
@@ -231,6 +232,69 @@ public class TestSuiteController {
 
         TestSuiteResponseDto result = testSuiteService.detachDataset(id, requestDto, jwt);
         return ResponseEntity.ok().eTag(etag(result.getVersion())).body(result);
+    }
+
+    @PutMapping("/{id}/metric-sets")
+    @Operation(
+            summary = "Replace the PUBLIC Metric Sets attached to a test suite",
+            description = "Replaces the PUBLIC Metric Sets attached to the suite with exactly the listed ones"
+                    + " (idempotent, at most 20). The suite's PRIVATE set is never detached by omission and does"
+                    + " not have to be listed. Metric names must stay unique, ignoring case, across all attached"
+                    + " sets. The suite's score-reference warnings are recomputed over the new union.",
+            requestBody =
+                    @RequestBody(
+                            description = "The PUBLIC Metric Set ids the suite should have attached",
+                            content =
+                                    @Content(
+                                            mediaType = "application/json",
+                                            schema = @Schema(implementation = TestSuiteMetricSetsRequestDto.class))))
+    @ApiResponse(
+            responseCode = "200",
+            description = "Attachments replaced; metricSetIds lists every attached set",
+            content =
+                    @Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = TestSuiteResponseDto.class)))
+    @ApiResponse(responseCode = "400", description = "Duplicate ids or more than 20 PUBLIC sets")
+    @ApiResponse(responseCode = "404", description = "Test suite or Metric Set not found")
+    @ApiResponse(
+            responseCode = "409",
+            description = "A PRIVATE set is attached to another suite (PRIVATE_METRIC_SET_ALREADY_ATTACHED), or metric"
+                    + " names collide across the resulting sets (METRIC_NAME_COLLISION)")
+    public ResponseEntity<TestSuiteResponseDto> replaceMetricSets(
+            @Parameter(description = "Test suite ID") @PathVariable UUID id,
+            @Valid @org.springframework.web.bind.annotation.RequestBody TestSuiteMetricSetsRequestDto request) {
+
+        TestSuiteResponseDto suite = testSuiteService.replaceMetricSets(id, request);
+        return ResponseEntity.ok().eTag(etag(suite.getVersion())).body(suite);
+    }
+
+    @PostMapping("/{id}/metric-sets/{metricSetId}/detach")
+    @Operation(
+            summary = "Detach a Metric Set as the suite's own copy",
+            description = "Turns an attached PUBLIC Metric Set into the suite's own copy: when the suite has no"
+                    + " private set, a PRIVATE copy becomes its private set; otherwise the metrics are copied into"
+                    + " the existing private set. The PUBLIC set is then unattached from this suite and is otherwise"
+                    + " unchanged; other suites keep using it.")
+    @ApiResponse(
+            responseCode = "200",
+            description = "Set detached; metricSetIds lists every set now attached",
+            content =
+                    @Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = TestSuiteResponseDto.class)))
+    @ApiResponse(responseCode = "404", description = "Test suite or Metric Set not found")
+    @ApiResponse(
+            responseCode = "409",
+            description = "The set is PRIVATE or not attached to the suite (INVALID_OPERATION), or a metric name"
+                    + " collides with the suite's other sets (METRIC_NAME_COLLISION)")
+    public ResponseEntity<TestSuiteResponseDto> detachMetricSet(
+            @Parameter(description = "Test suite ID") @PathVariable UUID id,
+            @Parameter(description = "Metric Set ID") @PathVariable UUID metricSetId,
+            @AuthenticationPrincipal Jwt jwt) {
+
+        TestSuiteResponseDto suite = testSuiteService.detachMetricSet(id, metricSetId, jwt);
+        return ResponseEntity.ok().eTag(etag(suite.getVersion())).body(suite);
     }
 
     @PutMapping("/{id}")

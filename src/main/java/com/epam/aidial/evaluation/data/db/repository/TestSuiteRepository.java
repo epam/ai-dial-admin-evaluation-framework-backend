@@ -91,4 +91,10 @@ public interface TestSuiteRepository {
      * field of the returned suites is unset. Missing ids are absent from the result.
      */
     List<TestSuite> findByIds(Collection<UUID> ids);
+
+    /**
+     * Takes a row-level {@code FOR UPDATE} lock on the suite row and returns whether the suite exists. Callers
+     * MUST be inside a meta transaction. Lock order across the Metric Set feature: set rows first, then suites.
+     */
+    boolean lockById(UUID id);
 }

@@ -1,0 +1,197 @@
+# Metric Sets
+
+## Purpose
+This spec describes the Metric Set entity: a named, shareable group of test suite metric definitions (TSMDs) that suites attach many-to-many, with `PUBLIC`/`PRIVATE` visibility modelled on datasets. It covers the set lifecycle and endpoints, attaching sets to suites, the one-private-set-per-suite rule, cross-set metric name uniqueness, dependent-suite refresh and the guards on shared edits. Metric definition behavior inside a set is in `test-suite-metric-definitions`, validation in `tsmd-validation`, and suite-side effects in `test-suites` and `test-suite-clone`.
+
+Status: **Implemented**
+
+## Requirements
+
+### Requirement: Metric Set entity
+The system SHALL provide a `MetricSet` entity: a named group of test suite metric definitions. Identity is `id` (UUID, `VARCHAR(36)`); each set carries `name`, `description`, `visibility` (`PUBLIC` | `PRIVATE`), an optimistic-lock `version`, `createdBy`, `createdAt` and `updatedAt` (epoch milliseconds). A set owns its metric definitions. The overall-score settings SHALL NOT be part of a Metric Set.
+Status: **Implemented**
+
+#### Scenario: Response shape
+- **WHEN** a client receives a `MetricSetResponseDto`
+- **THEN** it SHALL contain `id`, `name`, `description`, `visibility`, `version`, `createdBy`, `createdAt`, `updatedAt` and SHALL NOT contain overall-score fields
+
+### Requirement: Metric Set CRUD endpoints
+The system SHALL provide CRUD endpoints under `/api/v1/metric-sets`. `visibility` is required on create, ignored on `PUT`, and changed only via `POST /{id}/publish`. `PUT` SHALL require `If-Match: <version>`; `GET /{id}` SHALL return an `ETag`.
+Status: **Implemented**
+
+#### Scenario: Contract cases
+- **WHEN** an input or operation matches a case below
+- **THEN** its expected result SHALL hold, including the stated failure and rollback behavior
+
+| Case | When | Expected |
+|---|---|---|
+| List (paginated) | `GET /api/v1/metric-sets` | paginated, hard-filtered to `PUBLIC`; default sort `createdAt,desc`; `filter`/`sort`/`includeTotalCount` supported |
+| Visibility filter rejected | `GET /api/v1/metric-sets?filter=visibility:eq:PRIVATE` | HTTP 400 `VALIDATION_ERROR` |
+| Get by id | `GET /{id}` for PUBLIC or PRIVATE | HTTP 200 with `ETag` |
+| Not found | `GET /{id}` unknown | HTTP 404 `NOT_FOUND` |
+| Create PUBLIC | `POST` `visibility: "PUBLIC"` without `bindToSuiteId` | HTTP 201, `version = 0` |
+| Create PRIVATE with attach | `POST` `visibility: "PRIVATE"` with `bindToSuiteId` | in one transaction the set is created and attached to the suite; HTTP 201; HTTP 409 `SUITE_ALREADY_HAS_PRIVATE_METRIC_SET` when the suite already has a private set |
+| PRIVATE without suite | `POST` `visibility: "PRIVATE"` without `bindToSuiteId` | HTTP 400 `PRIVATE_METRIC_SET_REQUIRES_SUITE_BINDING` |
+| PUBLIC with suite | `POST` `visibility: "PUBLIC"` with `bindToSuiteId` | HTTP 400 `PUBLIC_METRIC_SET_FORBIDS_SUITE_BINDING` |
+| Update | `PUT /{id}` with matching `If-Match` | HTTP 200, `version` bumped, dependent suites' score warnings refreshed |
+| Version conflict | `PUT` with stale `If-Match` | HTTP 409 `VERSION_CONFLICT` |
+| Missing If-Match | `PUT` without it | HTTP 400 `VALIDATION_ERROR` |
+| Delete without dependents | `DELETE /{id}` on a set attached to no suite | HTTP 204; its metric definitions are deleted |
+| Delete PUBLIC with dependents | `DELETE /{id}` on a PUBLIC set attached to suites | HTTP 409 `INVALID_OPERATION` naming the dependents |
+| Delete PRIVATE | `DELETE /{id}` on a PRIVATE set | the link is removed and the set with its metrics deleted in one transaction; the suite's score warnings are refreshed; HTTP 204 |
+
+### Requirement: Metric Set name uniqueness
+`name` SHALL be unique case-insensitively among `PUBLIC` sets only (partial unique index). PRIVATE sets MAY share names. Uniqueness SHALL be enforced when a set is created PUBLIC and when a PRIVATE set becomes PUBLIC.
+Status: **Implemented**
+
+#### Scenario: Duplicate PUBLIC name
+- **WHEN** a client creates or publishes a PUBLIC set whose name equals another PUBLIC set's name ignoring case
+- **THEN** the system SHALL respond with HTTP 409 `UNIQUE_CONSTRAINT_VIOLATION`
+
+#### Scenario: PRIVATE names may collide
+- **WHEN** two PRIVATE sets share a name
+- **THEN** both SHALL be accepted
+
+### Requirement: Metric definitions under a Metric Set
+The system SHALL provide `/api/v1/metric-sets/{setId}/metric-definitions` with the create, get, list, update and delete behaviour of the existing test suite metric definition endpoints, scoped to the set. It SHALL NOT offer `/aggregated` variants: the metric declaration and version schemas that an aggregated response bundles are read from the Metric Declarations endpoints (`/api/v1/metric-declarations`). A metric name SHALL be unique case-insensitively within a set, SHALL NOT contain `::`, and SHALL pin an explicit `metricDeclarationVersionId` belonging to its declaration. Hard validation (declaration/version consistency, JSONata `condition` syntax, binding shape) SHALL run on write.
+Status: **Implemented**
+
+#### Scenario: Create metric in a set
+- **WHEN** a client POSTs a valid metric definition to `/api/v1/metric-sets/{setId}/metric-definitions`
+- **THEN** the system SHALL create it with HTTP 201 and revalidate dependent suites when the set is PUBLIC
+
+#### Scenario: Duplicate name within a set
+- **WHEN** a metric with the same name (ignoring case) already exists in the set
+- **THEN** the system SHALL respond with HTTP 409 `UNIQUE_CONSTRAINT_VIOLATION`
+
+#### Scenario: Invalid condition
+- **WHEN** the `condition` is not valid JSONata
+- **THEN** the system SHALL respond with HTTP 400 `VALIDATION_ERROR`
+
+### Requirement: Attach Metric Sets to a suite
+`PUT /api/v1/test-suites/{id}/metric-sets` with `{ "metricSetIds": [...] }` SHALL replace the suite's attached PUBLIC sets (idempotent, at most 20 PUBLIC sets). PRIVATE sets attached to the suite SHALL NOT be detached by omission and SHALL NOT be required in the list; listing a PRIVATE set already attached to this suite SHALL be a no-op. The system SHALL respond 404 `NOT_FOUND` for an unknown suite or set; 409 `PRIVATE_METRIC_SET_ALREADY_ATTACHED` for a PRIVATE set attached to another suite; 409 `METRIC_NAME_COLLISION` when metric names collide across the resulting attached sets (ignoring case); 400 `VALIDATION_ERROR` for more than 20 PUBLIC ids or duplicates. `TestSuiteResponseDto.metricSetIds` SHALL list all attached sets. After a successful change the suite's validity and score-reference warnings SHALL be recomputed.
+Status: **Implemented**
+
+#### Scenario: Attach two PUBLIC sets
+- **WHEN** a client attaches two PUBLIC sets with disjoint metric names
+- **THEN** the suite SHALL report both ids in `metricSetIds` and run the metrics of both
+
+#### Scenario: Name collision across sets
+- **WHEN** both sets contain a metric named `Faithfulness`
+- **THEN** the system SHALL respond with HTTP 409 `METRIC_NAME_COLLISION` and the attachment SHALL be unchanged
+
+#### Scenario: Detach by omission
+- **WHEN** a client replaces the list with a subset that omits a PUBLIC set
+- **THEN** that set SHALL be detached and remain unchanged
+
+#### Scenario: PRIVATE sets survive a replace
+- **WHEN** a suite has a PRIVATE set and a client replaces its PUBLIC sets with a list that does not mention it
+- **THEN** the PRIVATE set SHALL stay attached and `metricSetIds` SHALL still contain it
+
+#### Scenario: Add one more PUBLIC set next to existing metrics
+- **WHEN** a suite with a private set holding two metrics gets a PUBLIC set attached
+- **THEN** the suite SHALL have both sets attached and all metrics of both SHALL run together
+
+#### Scenario: More than 20 PUBLIC sets
+- **WHEN** the list holds 21 PUBLIC set ids
+- **THEN** the system SHALL respond with HTTP 400 `VALIDATION_ERROR`
+
+### Requirement: Concurrent PRIVATE Metric Set attachment prevention
+A suite SHALL have at most one attached PRIVATE set. A trigger on `test_suite_metric_sets` SHALL lock the referenced `metric_sets` row and, when the set is PRIVATE and already attached to another suite, raise `P0001` with message `PRIVATE_METRIC_SET_ALREADY_ATTACHED`; when the set is PRIVATE and the suite already has a different attached PRIVATE set, it SHALL raise `P0001` with message `SUITE_ALREADY_HAS_PRIVATE_METRIC_SET`. Attach SHALL apply application pre-checks with the same predicates. The global exception handler SHALL map both messages to HTTP 409 with fixed messages that do not expose database internals.
+Status: **Implemented**
+
+#### Scenario: Second attachment rejected
+- **WHEN** a PRIVATE set attached to suite A is attached to suite B
+- **THEN** the system SHALL respond with HTTP 409 `PRIVATE_METRIC_SET_ALREADY_ATTACHED`
+
+#### Scenario: Concurrent attachments
+- **WHEN** two transactions concurrently attach the same PRIVATE set to two suites
+- **THEN** exactly one SHALL commit
+
+### Requirement: Metric Set publish
+`POST /api/v1/metric-sets/{id}/publish` SHALL run under a `SELECT ... FOR UPDATE` row lock and promote the set to PUBLIC (subject to name uniqueness). It accepts optional `name`/`description` and is a no-op without a `version` bump when the set is already PUBLIC and nothing changes. There is no endpoint to move a PUBLIC set back to PRIVATE; use detach (`POST /api/v1/test-suites/{id}/metric-sets/{setId}/detach`) to give a suite its own private copy.
+Status: **Implemented**
+
+#### Scenario: Publish with name
+- **WHEN** a client publishes a PRIVATE set with `{ "name": "RAG quality" }`
+- **THEN** the set SHALL become PUBLIC with that name and HTTP 200 SHALL be returned
+
+#### Scenario: Publish duplicate name
+- **WHEN** the name equals another PUBLIC set's name ignoring case
+- **THEN** the system SHALL respond with HTTP 409 `UNIQUE_CONSTRAINT_VIOLATION`
+
+### Requirement: Metric Set dependents listing, clone and detach
+`GET /api/v1/metric-sets/{id}/test-suites` SHALL return a plain array of `id`, `name`, `description` for every suite the set is attached to. `POST /api/v1/metric-sets/{id}/clone` SHALL copy the set and its metrics with fresh ids as a PUBLIC copy; when `bindToSuiteId` is given the metrics SHALL instead be copied into that suite's private set (created when missing), and a collision in the target suite yields 409 `METRIC_NAME_COLLISION`. `POST /api/v1/test-suites/{id}/metric-sets/{setId}/detach` SHALL turn an attached PUBLIC set into the suite's own copy: when the suite has no private set a PRIVATE clone becomes its private set, otherwise the metrics are copied into the existing private set; the PUBLIC set SHALL then be removed from the suite's attachments and otherwise remain unchanged; 409 when the set is PRIVATE or not attached, 409 `METRIC_NAME_COLLISION` on a collision.
+Status: **Implemented**
+
+#### Scenario: Dependents
+- **WHEN** a set is attached to two suites
+- **THEN** the listing SHALL contain those two suites with only `id`, `name`, `description`
+
+#### Scenario: Detach a shared set
+- **WHEN** a client detaches PUBLIC set S from suite A
+- **THEN** when A had no private set it SHALL now have a private set with identical metrics; S SHALL be unchanged and other suites SHALL still use S
+
+#### Scenario: Detach merges into the existing private set
+- **WHEN** suite A already has a private set with metric `M1` and a client detaches PUBLIC set S containing `M2`
+- **THEN** A's private set SHALL contain `M1` and a copy of `M2`, S SHALL no longer be attached to A and S SHALL be unchanged
+
+#### Scenario: Detach collides with the private set
+- **WHEN** S contains a metric whose name equals a metric already in A's private set
+- **THEN** the system SHALL respond with HTTP 409 `METRIC_NAME_COLLISION` and change nothing
+
+#### Scenario: Second private set rejected
+- **WHEN** a client creates a PRIVATE set with `bindToSuiteId` of a suite that already has a private set
+- **THEN** the system SHALL respond with HTTP 409 `SUITE_ALREADY_HAS_PRIVATE_METRIC_SET`
+
+#### Scenario: Concurrent private sets for one suite
+- **WHEN** two transactions concurrently attach two different PRIVATE sets to the same suite
+- **THEN** exactly one SHALL commit and the other SHALL yield HTTP 409 `SUITE_ALREADY_HAS_PRIVATE_METRIC_SET`
+
+#### Scenario: Detach PRIVATE set
+- **WHEN** the set is PRIVATE
+- **THEN** the system SHALL respond with HTTP 409
+
+### Requirement: Dependent suites are refreshed on Metric Set change
+When the metrics of a set are created, updated or deleted, or the set's name or description is updated, the system SHALL refresh the overall-score reference warnings of every suite the set is attached to, synchronously and per-suite resilient: one suite's failure SHALL be logged with its exception and SHALL NOT fail the edit or the other suites. Binding validity against each suite's dataset schema and response-column union is evaluated per suite when the metrics are read (see `tsmd-validation`), so no stored per-suite state needs rewriting. Locks SHALL be taken for all affected sets in ascending id order, then suites in ascending id order.
+Status: **Implemented**
+
+#### Scenario: Shared edit refreshes dependents
+- **WHEN** a metric in a PUBLIC set attached to suites A and B is renamed (no score references it)
+- **THEN** the score-reference warnings of A and B SHALL be recomputed over their own unions of attached sets
+
+#### Scenario: One dependent fails
+- **WHEN** refreshing suite A throws
+- **THEN** the edit SHALL succeed and suite B SHALL still be refreshed
+
+### Requirement: Destructive edits restricted on shared Metric Sets
+For a PUBLIC set with dependents, the system SHALL reject with HTTP 409 `METRIC_SET_METRIC_IN_USE` removing or renaming a metric whose name is referenced as `metric::<name>::<field>` by a dependent suite's `overallScore` or `testCaseOverallScore`, and SHALL reject with HTTP 409 `METRIC_NAME_COLLISION` adding or renaming a metric to a name used by another set attached to any dependent suite. The message SHALL name the metric and the affected suites. Other edits SHALL succeed. PRIVATE sets SHALL NOT be guarded; the bound suite is revalidated and score warnings are refreshed.
+Status: **Implemented**
+
+#### Scenario: Removing a referenced metric
+- **WHEN** a dependent suite's overall score references `metric::Faithfulness::score` and a client deletes `Faithfulness` from the PUBLIC set
+- **THEN** the system SHALL respond with HTTP 409 `METRIC_SET_METRIC_IN_USE` and delete nothing
+
+#### Scenario: Collision created by edit
+- **WHEN** a client renames a metric in PUBLIC set S to a name that exists in set T attached to a suite that also has S
+- **THEN** the system SHALL respond with HTTP 409 `METRIC_NAME_COLLISION`
+
+#### Scenario: Removing an unreferenced metric
+- **WHEN** no dependent suite references the metric
+- **THEN** the deletion SHALL succeed
+
+### Requirement: OpenAPI documentation for Metric Set endpoints
+All `/api/v1/metric-sets/**`, `PUT /api/v1/test-suites/{id}/metric-sets` and the detach endpoint SHALL carry OpenAPI annotations, `@Schema` examples and minimal plus full example files whose names match the registered path. `OpenApiQueryParamCustomizer` SHALL register the list endpoint's `filter`, `sort`, `page` and `size`.
+Status: **Implemented**
+
+#### Scenario: Examples appear in the generated spec
+- **WHEN** `/v3/api-docs` is fetched
+- **THEN** the metric-set operations SHALL include their examples and the list `filter`/`sort` descriptions SHALL enumerate the whitelisted fields
+
+## Implementation Notes
+
+- Entity and persistence: `MetricSet`, `MetricSetRecordMapper`, `MetricSetRepository` / `PostgresMetricSetRepository` (CRUD, the `test_suite_metric_sets` link, locked multi-id fetch in ascending id order); migration `V1.41__Add_metric_sets.sql` (tables, partial unique index, `tg_test_suite_metric_sets_private_guard`, backfill of one PRIVATE set per suite that had metrics).
+- Services: `MetricSetService` (CRUD, visibility, publish, attach/replace, private-set helpers), `MetricSetMetricDefinitionService` (set-scoped metric CRUD), `MetricSetCloneService` (set clone, detach, suite-clone planning), `MetricNameCollisionChecker`, `MetricSetUsageChecker`, `MetricSetDependents`, `MetricSetSuiteProvider`, `MetricSetQueryService` (see `docs/patterns/metric-sets.md`).
+- Web: `MetricSetController` (`/api/v1/metric-sets`), `MetricSetMetricDefinitionController`, `TestSuiteController.replaceMetricSets` / `detachMetricSet`; rule violations are `MetricSetRuleException` mapped by `DefaultExceptionHandler`, which also maps the trigger's `P0001` messages.
+- OpenAPI: example files `api-v1-metric-sets-*` and `api-v1-test-suites-id-metric-sets-*` under `src/main/resources/openapi/examples/`; list parameters registered in `OpenApiQueryParamCustomizer`.
+- Tests: `MetricSetApiFunctionalTests`, `MetricSetRepositoryFunctionalTests` (including the concurrent-attach races), `TestSuiteMetricSetsFunctionalTests`, `AddMetricSetsMigrationTest`, `MetricSetCloneServiceTest`, `MetricSetServiceTest`, `MetricNameCollisionCheckerTest`.

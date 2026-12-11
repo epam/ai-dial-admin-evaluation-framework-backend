@@ -23,6 +23,8 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -50,7 +52,9 @@ public class TestSuiteMetricDefinitionController {
     @Operation(
             summary = "Create a metric definition",
             description = "Creates a new metric definition in the test suite. "
-                    + "The client must supply metricDeclarationVersionId explicitly.")
+                    + "The client must supply metricDeclarationVersionId explicitly. The metric is appended to "
+                    + "the suite's private Metric Set, which is created and attached silently when the suite has "
+                    + "none. Reads of this resource return the union of the metrics of all attached Metric Sets.")
     @ApiResponse(
             responseCode = "201",
             description = "Metric definition created",
@@ -60,12 +64,16 @@ public class TestSuiteMetricDefinitionController {
                             schema = @Schema(implementation = TestSuiteMetricDefinitionResponseDto.class)))
     @ApiResponse(responseCode = "400", description = "Invalid request body")
     @ApiResponse(responseCode = "404", description = "Test suite or metric declaration version not found")
-    @ApiResponse(responseCode = "409", description = "Duplicate metric definition name in suite")
+    @ApiResponse(
+            responseCode = "409",
+            description = "Duplicate metric definition name in the suite's private set, or a name collision with"
+                    + " another attached Metric Set (METRIC_NAME_COLLISION)")
     @ResponseStatus(HttpStatus.CREATED)
     public TestSuiteMetricDefinitionResponseDto create(
             @Parameter(description = "Test suite ID") @PathVariable UUID testSuiteId,
-            @Valid @RequestBody TestSuiteMetricDefinitionRequestDto dto) {
-        return service.create(testSuiteId, dto);
+            @Valid @RequestBody TestSuiteMetricDefinitionRequestDto dto,
+            @AuthenticationPrincipal Jwt jwt) {
+        return service.create(testSuiteId, dto, jwt);
     }
 
     @GetMapping("/{id}")

@@ -415,6 +415,36 @@ class MetricDefinitionValidationServiceTest {
                         && "$.inputBindings".equals(w.getPath()));
     }
 
+    @Test
+    @DisplayName("Without suite context, unknown column references are not reported but schema checks still apply")
+    void withoutSuiteContext_skipsColumnReferenceChecksOnly() {
+        List<MetricParameterBindingDto> inputBindings = List.of(
+                binding(
+                        "reference",
+                        TestCaseBindingSourceDto.builder()
+                                .columnName("column_that_no_dataset_has")
+                                .build()),
+                binding(
+                        "unknown_property",
+                        ConstantBindingSourceDto.builder().value("x").build()));
+
+        ValidationResult result = service.validateWithoutSuiteContext(
+                List.of(), inputBindings, "{}", SCHEMA_WITH_REQUIRED, VALID_OUTPUT_SCHEMA);
+
+        assertThat(result.getWarnings())
+                .extracting(w -> w.getCode())
+                .doesNotContain(ValidationWarningCode.UNRESOLVED_REFERENCE)
+                .contains(ValidationWarningCode.ADDITIONAL, ValidationWarningCode.REQUIRED);
+    }
+
+    @Test
+    @DisplayName("Without suite context, an empty output schema is still reported")
+    void withoutSuiteContext_stillReportsInvalidOutputSchema() {
+        ValidationResult result = service.validateWithoutSuiteContext(List.of(), List.of(), "{}", "{}", "{}");
+
+        assertThat(result.getWarnings()).extracting(w -> w.getCode()).contains(INVALID_OUTPUT_SCHEMA);
+    }
+
     private static MetricParameterBindingDto binding(String property, MetricBindingSourceDto source) {
         return MetricParameterBindingDto.builder()
                 .property(property)

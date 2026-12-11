@@ -5,10 +5,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.epam.aidial.evaluation.service.domain.exception.DatasetVisibilityErrorCode;
 import com.epam.aidial.evaluation.service.domain.exception.DatasetVisibilityRuleException;
+import com.epam.aidial.evaluation.service.domain.exception.MetricSetErrorCode;
+import com.epam.aidial.evaluation.service.domain.exception.MetricSetRuleException;
 import java.sql.SQLException;
 import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -111,6 +115,59 @@ class DefaultExceptionHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getCode()).isEqualTo(ErrorCode.INTERNAL_ERROR.name());
+    }
+
+    @Test
+    @DisplayName(
+            "jOOQ P0001 from the metric-set trigger (PRIVATE set already attached) becomes 409 with a fixed message")
+    void metricSetPrivateAlreadyAttachedTriggerBecomes409() {
+        DataAccessException ex = new DataAccessException(
+                "SQL [insert into \"test_suite_metric_sets\" ...]; ERROR: PRIVATE_METRIC_SET_ALREADY_ATTACHED",
+                new SQLException("ERROR: PRIVATE_METRIC_SET_ALREADY_ATTACHED", "P0001"));
+
+        ResponseEntity<ErrorView> response = handler.handleGeneralError(request(), ex);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody().getCode()).isEqualTo(ErrorCode.PRIVATE_METRIC_SET_ALREADY_ATTACHED.name());
+        assertThat(response.getBody().getMessage())
+                .isEqualTo(MetricSetRuleException.PRIVATE_METRIC_SET_ALREADY_ATTACHED_MESSAGE)
+                .doesNotContain("SQL [", "insert into");
+    }
+
+    @Test
+    @DisplayName("jOOQ P0001 from the metric-set trigger (suite already has a PRIVATE set) becomes 409 with a fixed"
+            + " message")
+    void suiteAlreadyHasPrivateMetricSetTriggerBecomes409() {
+        DataAccessException ex = new DataAccessException(
+                "SQL [insert into \"test_suite_metric_sets\" ...]; ERROR: SUITE_ALREADY_HAS_PRIVATE_METRIC_SET",
+                new SQLException("ERROR: SUITE_ALREADY_HAS_PRIVATE_METRIC_SET", "P0001"));
+
+        ResponseEntity<ErrorView> response = handler.handleGeneralError(request(), ex);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody().getCode()).isEqualTo(ErrorCode.SUITE_ALREADY_HAS_PRIVATE_METRIC_SET.name());
+        assertThat(response.getBody().getMessage())
+                .isEqualTo(MetricSetRuleException.SUITE_ALREADY_HAS_PRIVATE_METRIC_SET_MESSAGE);
+    }
+
+    @ParameterizedTest(name = "{0} -> HTTP {1}")
+    @CsvSource({
+        "PRIVATE_METRIC_SET_REQUIRES_SUITE_BINDING, 400",
+        "PUBLIC_METRIC_SET_FORBIDS_SUITE_BINDING, 400",
+        "VALIDATION_ERROR, 400",
+        "PRIVATE_METRIC_SET_ALREADY_ATTACHED, 409",
+        "SUITE_ALREADY_HAS_PRIVATE_METRIC_SET, 409",
+        "METRIC_SET_METRIC_IN_USE, 409",
+        "METRIC_NAME_COLLISION, 409"
+    })
+    @DisplayName("Every MetricSetRuleException code maps to its HTTP status and the same wire code")
+    void metricSetRuleExceptionsMapToStatusAndWireCode(MetricSetErrorCode code, int status) {
+        ResponseEntity<ErrorView> response =
+                handler.handleMetricSetRuleError(request(), new MetricSetRuleException(code, "rule"));
+
+        assertThat(response.getStatusCode().value()).isEqualTo(status);
+        assertThat(response.getBody().getCode()).isEqualTo(code.name());
+        assertThat(response.getBody().getMessage()).isEqualTo("rule");
     }
 
     private static MockHttpServletRequest request() {

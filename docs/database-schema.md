@@ -22,7 +22,9 @@ This document describes the current database schema as implemented by Flyway mig
 | `revalidation_tasks` | Async dataset revalidation task tracking | `id` (VARCHAR(36)) |
 | `metric_declarations` | Metric declarations (catalog; synced from metric providers) | `id` (VARCHAR(36)) |
 | `metric_declaration_versions` | Schema versions per metric declaration | `id` (VARCHAR(36)) |
-| `test_suite_metric_definitions` | Metric applications within a test suite | `id` (VARCHAR(36)) |
+| `metric_sets` | Named, shareable groups of metric definitions (`PUBLIC`/`PRIVATE`) | `id` (VARCHAR(36)) |
+| `test_suite_metric_sets` | Many-to-many link: which Metric Sets a suite attaches | `(test_suite_id, metric_set_id)` (composite) |
+| `test_suite_metric_definitions` | Metric definitions (TSMDs), owned by a Metric Set | `id` (VARCHAR(36)) |
 | `run_metric_snapshots` | Metric definition snapshots per computation batch; FK to `test_suite_runs` with CASCADE | `id` (VARCHAR(36)) |
 | `test_suite_schedules` | Link from a test suite to a schedule stored in the DIAL Core scheduler application; no FK to `test_suites` (a row outlives its suite when the schedule could not be removed) | `schedule_id` (VARCHAR(255)) |
 
@@ -602,17 +604,76 @@ Schema versions for each metric declaration. New version is inserted when config
 
 ---
 
-## Table: `test_suite_metric_definitions`
+## Table: `metric_sets`
 
-Metric applications within a test suite. Each row binds a metric declaration (with server-resolved latest version) to a test suite, with parameter bindings stored as JSONB.
+A named group of metric definitions that suites attach (V1.41). Overall-score settings are **not** part of a set; they stay on the suite.
 
 | Column | Type | Nullable | Default | Description |
 |--------|------|----------|---------|-------------|
 | `id` | VARCHAR(36) | NOT NULL | - | Primary key (UUID) |
+| `name` | VARCHAR(255) | NOT NULL | - | Set name; unique case-insensitively among PUBLIC sets only |
+| `description` | VARCHAR(2000) | NULL | - | Free text |
+| `visibility` | VARCHAR(16) | NOT NULL | - | `PUBLIC` or `PRIVATE` (`ck_metric_sets_visibility`) |
+| `version` | BIGINT | NOT NULL | `0` | Optimistic-lock version (no immutable history) |
+| `created_by` | VARCHAR(255) | NOT NULL | - | Author |
+| `created_at_ms` | BIGINT | NOT NULL | - | Creation timestamp (epoch ms) |
+| `updated_at_ms` | BIGINT | NOT NULL | - | Last update timestamp (epoch ms) |
+
+### Indexes
+
+| Index Name | Columns | Type | Notes |
+|------------|---------|------|-------|
+| `uq_metric_sets_public_name` | `LOWER(name)` | UNIQUE, partial (`WHERE visibility = 'PUBLIC'`) | PRIVATE sets may share names |
+| `idx_metric_sets_created_at_ms` | `created_at_ms DESC` | BTREE | Default list order |
+
+**Backfill (V1.41):** every suite that had metric definitions got one PRIVATE set, named `METRIC_SET_<id>`, whose id equals the suite id, grouping its existing metrics and linked to the suite.
+
+---
+
+## Table: `test_suite_metric_sets`
+
+Many-to-many link between suites and Metric Sets (V1.41). A suite attaches any number of PUBLIC sets and at most one PRIVATE set; a PRIVATE set is attached to exactly one suite.
+
+| Column | Type | Nullable | Default | Description |
+|--------|------|----------|---------|-------------|
 | `test_suite_id` | VARCHAR(36) | NOT NULL | - | FK to test_suites.id |
+| `metric_set_id` | VARCHAR(36) | NOT NULL | - | FK to metric_sets.id |
+| `attached_at` | BIGINT | NOT NULL | - | Attachment timestamp (epoch ms) |
+
+### Primary Key
+
+`(test_suite_id, metric_set_id)` (`pk_test_suite_metric_sets`)
+
+### Foreign Keys
+
+| Column | References | On Delete |
+|--------|------------|-----------|
+| `test_suite_id` | `test_suites(id)` | CASCADE |
+| `metric_set_id` | `metric_sets(id)` | RESTRICT (a set with dependents cannot be deleted) |
+
+### Indexes
+
+| Index Name | Columns | Type | Notes |
+|------------|---------|------|-------|
+| `idx_tsms_metric_set_id` | `metric_set_id` | BTREE | Dependents lookup by set |
+
+### Triggers
+
+`tg_test_suite_metric_sets_private_guard` (`BEFORE INSERT`, function `fn_test_suite_metric_sets_private_guard`): locks the `metric_sets` row, then for a PRIVATE set raises `P0001` `PRIVATE_METRIC_SET_ALREADY_ATTACHED` when the set is linked to another suite, and (after locking the `test_suites` row) `SUITE_ALREADY_HAS_PRIVATE_METRIC_SET` when the suite already has a different PRIVATE set. Lock order: set row, then suite row.
+
+---
+
+## Table: `test_suite_metric_definitions`
+
+Metric definitions (TSMDs), owned by a Metric Set (V1.41). Each row binds a metric declaration (with server-resolved latest version) to a Metric Set, with parameter bindings stored as JSONB. A suite reaches its metrics through `test_suite_metric_sets`. `is_valid`/`validation_warnings` hold only the set-level (suite-independent) result; suite-context validity is computed per suite.
+
+| Column | Type | Nullable | Default | Description |
+|--------|------|----------|---------|-------------|
+| `id` | VARCHAR(36) | NOT NULL | - | Primary key (UUID) |
+| `metric_set_id` | VARCHAR(36) | NOT NULL | - | FK to metric_sets.id (the owning set; replaced `test_suite_id` in V1.41) |
 | `metric_declaration_id` | VARCHAR(36) | NOT NULL | - | FK to metric_declarations.id |
 | `metric_declaration_version_id` | VARCHAR(36) | NOT NULL | - | FK to metric_declaration_versions.id (server-resolved to latest) |
-| `name` | VARCHAR(255) | NOT NULL | - | Metric definition name (unique per suite, case-insensitive) |
+| `name` | VARCHAR(255) | NOT NULL | - | Metric definition name (unique per set, case-insensitive; uniqueness across the sets attached to one suite is enforced by the application) |
 | `config_bindings` | JSONB | NOT NULL | `'[]'::jsonb` | Config parameter bindings (List of MetricParameterBindingDto) |
 | `input_bindings` | JSONB | NOT NULL | `'[]'::jsonb` | Input parameter bindings (List of MetricParameterBindingDto) |
 | `is_enabled` | BOOLEAN | NOT NULL | `TRUE` | Whether this TSMD participates in metric evaluation |
@@ -626,7 +687,7 @@ Metric applications within a test suite. Each row binds a metric declaration (wi
 
 | Column | References | On Delete |
 |--------|------------|-----------|
-| `test_suite_id` | `test_suites(id)` | CASCADE |
+| `metric_set_id` | `metric_sets(id)` | CASCADE |
 | `metric_declaration_id` | `metric_declarations(id)` | NO ACTION (default) |
 | `metric_declaration_version_id` | `metric_declaration_versions(id)` | NO ACTION (default) |
 
@@ -634,9 +695,9 @@ Metric applications within a test suite. Each row binds a metric declaration (wi
 
 | Index Name | Columns | Type | Notes |
 |------------|---------|------|-------|
-| `idx_tsmd_test_suite_id` | `test_suite_id` | BTREE | Lookup by suite |
+| `idx_tsmd_metric_set_id` | `metric_set_id` | BTREE | Lookup by set |
 | `idx_tsmd_metric_declaration_id` | `metric_declaration_id` | BTREE | Lookup by declaration |
-| `uq_tsmd_suite_name` | `test_suite_id`, `LOWER(name)` | UNIQUE (BTREE) | Case-insensitive unique name per suite |
+| `uq_tsmd_set_name` | `metric_set_id`, `LOWER(name)` | UNIQUE (BTREE) | Case-insensitive unique name per set |
 
 ### JSONB Column Schemas
 
@@ -1177,6 +1238,7 @@ When used as a suite's `overallScore`, `roc_auc` resolves as a `CustomFunction` 
 | V1.38 | `V1.38__BackfillStartedAtForNeverStartedRuns.sql` | Data-only backfill: sets `started_at_ms = completed_at_ms` (zero duration) on FAILED/CANCELLED `test_suite_runs` rows with NULL `started_at_ms` and non-NULL `completed_at_ms` — runs that ended while still PENDING (restart reconciliation, snapshot or DIAL route-trigger failure, cancel while PENDING), matching what the repository now writes for such runs. |
 | V1.39 | `V1.39__CreateTestSuiteSchedulesTable.sql` | Created `test_suite_schedules` (`schedule_id` PK, `test_suite_id` without a foreign key to `test_suites` so a row can outlive its suite, `created_by`, `created_at`) with index `idx_test_suite_schedules_suite` on `(test_suite_id, created_at DESC)`: the suite-to-schedule link for schedules stored in the DIAL Core scheduler. |
 | V1.40 | `V1.40__AddScheduleTagging.sql` | Added nullable `test_suite_runs.schedule_id` (no FK; partial index `idx_test_suite_runs_schedule` on `(schedule_id, created_at_ms DESC)`) so runs started by a schedule are tagged and filterable, and nullable `test_suite_schedules.schedule_ref` (unique partial index `uq_test_suite_schedules_ref`) carrying the callback reference that is resolved to the schedule id when the scheduler fires. |
+| V1.41 | `V1.41__Add_metric_sets.sql` | Created `metric_sets` (partial unique index on `LOWER(name)` for PUBLIC) and `test_suite_metric_sets` (link; FK CASCADE to suites, RESTRICT to sets) with the PRIVATE-attachment trigger; backfilled one PRIVATE set per suite that had metric definitions; moved `test_suite_metric_definitions` ownership from `test_suite_id` to `metric_set_id` (unique `(metric_set_id, LOWER(name))` replaces `uq_tsmd_suite_name`) and dropped `test_suite_id`. |
 
 ### Analytics Database (`db/migration/analytics/POSTGRES/`)
 

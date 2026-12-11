@@ -9,7 +9,7 @@ import com.epam.aidial.evaluation.data.db.jooq.meta.Keys;
 import com.epam.aidial.evaluation.data.db.jooq.meta.Meta;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricDeclarationVersions.MetricDeclarationVersionsPath;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricDeclarations.MetricDeclarationsPath;
-import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuites.TestSuitesPath;
+import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricSets.MetricSetsPath;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.records.TestSuiteMetricDefinitionsRecord;
 
 import java.util.Arrays;
@@ -66,11 +66,6 @@ public class TestSuiteMetricDefinitions extends TableImpl<TestSuiteMetricDefinit
      * The column <code>meta.test_suite_metric_definitions.id</code>.
      */
     public final TableField<TestSuiteMetricDefinitionsRecord, String> ID = createField(DSL.name("id"), SQLDataType.VARCHAR(36).nullable(false), this, "");
-
-    /**
-     * The column <code>meta.test_suite_metric_definitions.test_suite_id</code>.
-     */
-    public final TableField<TestSuiteMetricDefinitionsRecord, String> TEST_SUITE_ID = createField(DSL.name("test_suite_id"), SQLDataType.VARCHAR(36).nullable(false), this, "");
 
     /**
      * The column
@@ -131,6 +126,11 @@ public class TestSuiteMetricDefinitions extends TableImpl<TestSuiteMetricDefinit
      * The column <code>meta.test_suite_metric_definitions.condition</code>.
      */
     public final TableField<TestSuiteMetricDefinitionsRecord, String> CONDITION = createField(DSL.name("condition"), SQLDataType.VARCHAR(2000), this, "");
+
+    /**
+     * The column <code>meta.test_suite_metric_definitions.metric_set_id</code>.
+     */
+    public final TableField<TestSuiteMetricDefinitionsRecord, String> METRIC_SET_ID = createField(DSL.name("metric_set_id"), SQLDataType.VARCHAR(36).nullable(false), this, "");
 
     private TestSuiteMetricDefinitions(Name alias, Table<TestSuiteMetricDefinitionsRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -203,7 +203,7 @@ public class TestSuiteMetricDefinitions extends TableImpl<TestSuiteMetricDefinit
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.IDX_TSMD_METRIC_DECLARATION_ID, Indexes.IDX_TSMD_TEST_SUITE_ID);
+        return Arrays.asList(Indexes.IDX_TSMD_METRIC_DECLARATION_ID, Indexes.IDX_TSMD_METRIC_SET_ID);
     }
 
     @Override
@@ -213,7 +213,7 @@ public class TestSuiteMetricDefinitions extends TableImpl<TestSuiteMetricDefinit
 
     @Override
     public List<ForeignKey<TestSuiteMetricDefinitionsRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.TEST_SUITE_METRIC_DEFINITIONS__FK_TSMD_METRIC_DECLARATION, Keys.TEST_SUITE_METRIC_DEFINITIONS__FK_TSMD_METRIC_DECLARATION_VERSION, Keys.TEST_SUITE_METRIC_DEFINITIONS__FK_TSMD_TEST_SUITE);
+        return Arrays.asList(Keys.TEST_SUITE_METRIC_DEFINITIONS__FK_TSMD_METRIC_DECLARATION, Keys.TEST_SUITE_METRIC_DEFINITIONS__FK_TSMD_METRIC_DECLARATION_VERSION, Keys.TEST_SUITE_METRIC_DEFINITIONS__FK_TSMD_METRIC_SET);
     }
 
     private transient MetricDeclarationsPath _metricDeclarations;
@@ -242,16 +242,16 @@ public class TestSuiteMetricDefinitions extends TableImpl<TestSuiteMetricDefinit
         return _metricDeclarationVersions;
     }
 
-    private transient TestSuitesPath _testSuites;
+    private transient MetricSetsPath _metricSets;
 
     /**
-     * Get the implicit join path to the <code>meta.test_suites</code> table.
+     * Get the implicit join path to the <code>meta.metric_sets</code> table.
      */
-    public TestSuitesPath testSuites() {
-        if (_testSuites == null)
-            _testSuites = new TestSuitesPath(this, Keys.TEST_SUITE_METRIC_DEFINITIONS__FK_TSMD_TEST_SUITE, null);
+    public MetricSetsPath metricSets() {
+        if (_metricSets == null)
+            _metricSets = new MetricSetsPath(this, Keys.TEST_SUITE_METRIC_DEFINITIONS__FK_TSMD_METRIC_SET, null);
 
-        return _testSuites;
+        return _metricSets;
     }
 
     @Override

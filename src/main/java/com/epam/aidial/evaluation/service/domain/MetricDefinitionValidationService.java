@@ -66,6 +66,40 @@ public class MetricDefinitionValidationService {
             String testCaseSchemaJson,
             String responseColumnsJson,
             String outputSchemaJson) {
+        return validateAgainst(
+                configBindings,
+                inputBindings,
+                configSchemaJson,
+                inputSchemaJson,
+                extractTestCaseColumnNames(testCaseSchemaJson),
+                extractResponseColumnNames(responseColumnsJson),
+                outputSchemaJson);
+    }
+
+    /**
+     * Suite-independent (set-level) validation used when a metric is written to a Metric Set: the same checks as
+     * {@link #validate} except the two column-reference checks (test case column, response column), which only
+     * make sense in the context of a suite's dataset schema and response-column union.
+     */
+    public ValidationResult validateWithoutSuiteContext(
+            List<MetricParameterBindingDto> configBindings,
+            List<MetricParameterBindingDto> inputBindings,
+            String configSchemaJson,
+            String inputSchemaJson,
+            String outputSchemaJson) {
+        return validateAgainst(
+                configBindings, inputBindings, configSchemaJson, inputSchemaJson, null, null, outputSchemaJson);
+    }
+
+    /** A {@code null} column set skips the corresponding reference check; an empty set rejects every reference. */
+    private ValidationResult validateAgainst(
+            List<MetricParameterBindingDto> configBindings,
+            List<MetricParameterBindingDto> inputBindings,
+            String configSchemaJson,
+            String inputSchemaJson,
+            Set<String> testCaseColumns,
+            Set<String> responseColumns,
+            String outputSchemaJson) {
         List<ValidationWarningDto> warnings = new ArrayList<>();
 
         if (outputSchemaFieldExtractor.extractFieldNames(outputSchemaJson).isEmpty()) {
@@ -75,9 +109,6 @@ public class MetricDefinitionValidationService {
                     .code(ValidationWarningCode.INVALID_OUTPUT_SCHEMA)
                     .build());
         }
-
-        Set<String> testCaseColumns = extractTestCaseColumnNames(testCaseSchemaJson);
-        Set<String> responseColumns = extractResponseColumnNames(responseColumnsJson);
 
         validateBindings(
                 configBindings, configSchemaJson, testCaseColumns, responseColumns, "$.configBindings", warnings);
@@ -151,7 +182,7 @@ public class MetricDefinitionValidationService {
             // Check 3: UNRESOLVED_REFERENCE (testcase)
             if (binding.getSource() instanceof TestCaseBindingSourceDto testCaseSource) {
                 String columnName = testCaseSource.getColumnName();
-                if (columnName != null && !testCaseColumns.contains(columnName)) {
+                if (columnName != null && testCaseColumns != null && !testCaseColumns.contains(columnName)) {
                     warnings.add(buildWarning(
                             property,
                             ValidationWarningCode.UNRESOLVED_REFERENCE,
@@ -163,7 +194,7 @@ public class MetricDefinitionValidationService {
             // Check 4: UNRESOLVED_REFERENCE (response)
             if (binding.getSource() instanceof ResponseBindingSourceDto responseSource) {
                 String columnName = responseSource.getColumnName();
-                if (columnName != null && !responseColumns.contains(columnName)) {
+                if (columnName != null && responseColumns != null && !responseColumns.contains(columnName)) {
                     warnings.add(buildWarning(
                             property,
                             ValidationWarningCode.UNRESOLVED_REFERENCE,

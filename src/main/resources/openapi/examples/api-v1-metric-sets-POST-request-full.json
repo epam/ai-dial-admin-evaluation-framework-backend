@@ -1,0 +1,6 @@
+{
+  "name": "METRIC_SET_own",
+  "description": "The suite's own metrics",
+  "visibility": "PRIVATE",
+  "bindToSuiteId": "550e8400-e29b-41d4-a716-446655440000"
+}

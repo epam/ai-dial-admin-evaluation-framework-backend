@@ -24,6 +24,7 @@ import com.epam.aidial.evaluation.runner.util.ValidationWarningsSerializer;
 import com.epam.aidial.evaluation.service.domain.dto.DatasetDependentSuiteDto;
 import com.epam.aidial.evaluation.service.domain.dto.DatasetDetachRequestDto;
 import com.epam.aidial.evaluation.service.domain.dto.TestSuiteDeleteResponseDto;
+import com.epam.aidial.evaluation.service.domain.dto.TestSuiteMetricSetsRequestDto;
 import com.epam.aidial.evaluation.service.domain.dto.TestSuiteRequestDto;
 import com.epam.aidial.evaluation.service.domain.dto.ValidationResult;
 import com.epam.aidial.evaluation.service.domain.dto.page.PageResponseMapper;
@@ -39,9 +40,7 @@ import com.epam.aidial.evaluation.service.domain.mapper.JsonbMapper;
 import com.epam.aidial.evaluation.service.domain.mapper.TestSuiteMapper;
 import com.epam.aidial.evaluation.service.domain.sort.SortParser;
 import java.time.Clock;
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -57,8 +56,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @Slf4j
@@ -79,6 +76,9 @@ public class TestSuiteService {
     private final DatasetSchemaProvider datasetSchemaProvider;
     private final QueryDslRunnableTestCaseSelector runnableTestCaseSelector;
     private final TestSuiteMetricDefinitionService testSuiteMetricDefinitionService;
+    private final MetricSetService metricSetService;
+    private final MetricSetQueryService metricSetQueryService;
+    private final MetricSetCloneService metricSetCloneService;
     private final FileService fileService;
     private final Clock clock;
     private final TestSuiteRunService testSuiteRunService;
@@ -92,7 +92,6 @@ public class TestSuiteService {
     private final ValidationWarningsSerializer warningsSerializer;
     private final ObjectMapper objectMapper;
     private final TestSuiteRequestValidator testSuiteRequestValidator;
-    private final ResponseColumnUnionResolver responseColumnUnionResolver;
 
     @Transactional(value = "metaTransactionManager", readOnly = true)
     public PageResponseDto<TestSuiteResponseDto> getAll(
@@ -121,7 +120,12 @@ public class TestSuiteService {
         List<FilterCondition> safeFilters = filters != null ? filters : List.of();
         try {
             Page<TestSuite> testSuitePage = testSuiteRepository.findAll(pageRequest, safeFilters, includeTotalCount);
-            return PageResponseMapper.from(testSuitePage, testSuiteMapper::toDto, includeTotalCount);
+            final Map<UUID, List<UUID>> metricSetIds = metricSetQueryService.getAttachedSetIds(
+                    testSuitePage.getContent().stream().map(TestSuite::getId).toList());
+            return PageResponseMapper.from(
+                    testSuitePage,
+                    suite -> testSuiteMapper.toDto(suite, metricSetIds.getOrDefault(suite.getId(), List.of())),
+                    includeTotalCount);
         } catch (InvalidFilterException ex) {
             throw new FilterValidationException(ex.getMessage(), ex.getDetails());
         }
@@ -153,7 +157,7 @@ public class TestSuiteService {
         log.debug("Fetching TestSuite by id: {}", id);
         return testSuiteRepository
                 .findById(id)
-                .map(testSuiteMapper::toDto)
+                .map(this::toDtoWithMetricSets)
                 .orElseThrow(() -> new EntityNotFoundException("TestSuite not found with id: " + id));
     }
 
@@ -221,7 +225,6 @@ public class TestSuiteService {
         TestSuiteRequestDto normalized = normalizeRequest(testSuiteRequestDto);
         validateTestCaseFilter(testSuiteRequestDto.getDatasetId(), normalized.getTestCaseFilter());
 
-        boolean tsmdResponseColumnsChanged = isResponseColumnsChanged(existing, normalized);
         testSuiteMapper.update(existing, normalized);
         if (normalized.getCreatedBy() != null) {
             existing.setCreatedBy(normalized.getCreatedBy());
@@ -236,16 +239,7 @@ public class TestSuiteService {
 
         try {
             TestSuite updated = testSuiteRepository.save(existing);
-            // TSMD bindings reference both the dataset's testCaseSchema and the suite's responseColumns.
-            // testCaseSchema-side changes are revalidated by DatasetService (Phase 2 of the dataset revalidation task).
-            // responseColumns are suite-owned, so suite update is responsible for kicking off TSMD revalidation when
-            // they change.
-            if (tsmdResponseColumnsChanged) {
-                String datasetSchemaJson = jsonbMapper.mapFieldDefinitions(datasetSchema);
-                testSuiteMetricDefinitionService.revalidateAllForSuite(
-                        id, datasetSchemaJson, responseColumnUnionResolver.unionJson(updated));
-            }
-            return testSuiteMapper.toDto(updated);
+            return toDtoWithMetricSets(updated);
         } catch (DataIntegrityViolationException ex) {
             UniqueConstraintViolationDetector.rethrowIfUniqueViolation(
                     ex, "A test suite with name '" + existing.getName() + "' already exists", existing.getName());
@@ -253,6 +247,34 @@ public class TestSuiteService {
         } catch (OptimisticLockException ex) {
             throw new VersionConflictException(ex.getMessage(), id, expectedVersion);
         }
+    }
+
+    /**
+     * Replaces the PUBLIC Metric Sets attached to the suite (idempotent); the suite's PRIVATE set is untouched.
+     * See {@link MetricSetService#replaceAttachedPublicSets} for the rules, locks and errors.
+     */
+    @Transactional("metaTransactionManager")
+    public TestSuiteResponseDto replaceMetricSets(UUID id, TestSuiteMetricSetsRequestDto request) {
+        log.info("Replacing attached PUBLIC metric sets of TestSuite {}", id);
+        final List<UUID> attached = metricSetService.replaceAttachedPublicSets(id, request.getMetricSetIds());
+        // Re-read: the replace refreshed the suite's score-reference warnings.
+        final TestSuite suite = testSuiteRepository
+                .findById(id)
+                .orElseThrow(() -> new EntityNotFoundException("TestSuite not found with id: " + id));
+        return testSuiteMapper.toDto(suite, attached);
+    }
+
+    /**
+     * Turns an attached PUBLIC Metric Set into the suite's own copy (see {@link MetricSetCloneService#detach}).
+     */
+    @Transactional("metaTransactionManager")
+    public TestSuiteResponseDto detachMetricSet(UUID id, UUID metricSetId, Jwt jwt) {
+        log.info("Detaching metric set {} from TestSuite {} as its own copy", metricSetId, id);
+        metricSetCloneService.detach(id, metricSetId, jwt);
+        final TestSuite suite = testSuiteRepository
+                .findById(id)
+                .orElseThrow(() -> new EntityNotFoundException("TestSuite not found with id: " + id));
+        return toDtoWithMetricSets(suite);
     }
 
     public TestSuiteDeleteResponseDto delete(UUID id) {
@@ -280,6 +302,8 @@ public class TestSuiteService {
             }
             // Tombstone all runs owned by this suite in analytics before the meta-level cascade delete
             testSuiteRunService.tombstoneAllRunsForSuite(id);
+            // The suite's PRIVATE metric set goes with it; link rows cascade and PUBLIC sets stay.
+            metricSetService.deletePrivateSetOf(id);
             testSuiteRepository.deleteById(id);
             if (boundVisibility == DatasetVisibility.PRIVATE) {
                 // Test cases cascade via the dataset FK. The suite's runs and their snapshots
@@ -314,7 +338,7 @@ public class TestSuiteService {
                 .orElseThrow(() -> new EntityNotFoundException("TestSuite not found with id: " + suiteId));
         validatePrivateRebindNotForbidden(suite.getDatasetId(), datasetId);
         suite.setDatasetId(datasetId);
-        return testSuiteMapper.toDto(testSuiteRepository.save(suite));
+        return toDtoWithMetricSets(testSuiteRepository.save(suite));
     }
 
     /**
@@ -428,7 +452,7 @@ public class TestSuiteService {
             }
         }
 
-        return testSuiteMapper.toDto(suite);
+        return toDtoWithMetricSets(suite);
     }
 
     private void performDetachTransaction(
@@ -571,69 +595,7 @@ public class TestSuiteService {
         }
     }
 
-    /**
-     * Detects whether the suite's chain-wide response-column union changed. TSMD bindings reference
-     * both the dataset-owned testCaseSchema and the suite-owned response columns (request #0's
-     * {@code responseColumns} plus every additional request's); when only those change here at the
-     * suite level, TSMD revalidation must be kicked off explicitly because the dataset-side
-     * revalidation flow only fires on testCaseSchema diffs.
-     *
-     * <p>Compared as two independent diffs: request #0's {@code responseColumns} JSON (semantic,
-     * ignores key order) OR the ordered {@code (name, type)} projection of {@code additional_requests}
-     * — so a non-column edit to an additional request (e.g. its {@code urlTemplate}) does not trigger
-     * revalidation. Must be called BEFORE mapper.update() mutates existing.
-     */
-    private boolean isResponseColumnsChanged(TestSuite existing, TestSuiteRequestDto normalized) {
-        TestSuite temp = new TestSuite();
-        temp.setResponseColumns(existing.getResponseColumns());
-        temp.setAdditionalRequests(existing.getAdditionalRequests());
-        testSuiteMapper.update(temp, normalized);
-        if (!jsonEquals(existing.getResponseColumns(), temp.getResponseColumns())) {
-            return true;
-        }
-        return !projectAdditionalRequestColumns(existing.getAdditionalRequests())
-                .equals(projectAdditionalRequestColumns(temp.getAdditionalRequests()));
-    }
-
-    /**
-     * Extracts the ordered {@code (name, type)} pairs of every additional request's
-     * {@code responseColumns}, flattened across the chain in request order. Used by
-     * {@link #isResponseColumnsChanged} to ignore non-column edits (e.g. {@code urlTemplate}) to an
-     * additional request.
-     */
-    private List<Map<String, Object>> projectAdditionalRequestColumns(String additionalRequestsJson) {
-        List<RequestDefinitionDto> requests = jsonbMapper.mapAdditionalRequests(additionalRequestsJson);
-        List<Map<String, Object>> projection = new ArrayList<>();
-        for (RequestDefinitionDto request : requests) {
-            if (request == null || request.getResponseColumns() == null) {
-                continue;
-            }
-            for (ResponseColumnDefinitionDto col : request.getResponseColumns()) {
-                if (col == null) {
-                    continue;
-                }
-                Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("name", col.getName());
-                entry.put("type", col.getType());
-                projection.add(entry);
-            }
-        }
-        return projection;
-    }
-
-    private boolean jsonEquals(String a, String b) {
-        if (a == null || a.isBlank()) {
-            return b == null || b.isBlank();
-        }
-        if (b == null || b.isBlank()) {
-            return false;
-        }
-        try {
-            JsonNode nodeA = objectMapper.readTree(a);
-            JsonNode nodeB = objectMapper.readTree(b);
-            return nodeA.equals(nodeB);
-        } catch (JacksonException e) {
-            return false;
-        }
+    private TestSuiteResponseDto toDtoWithMetricSets(TestSuite suite) {
+        return testSuiteMapper.toDto(suite, metricSetQueryService.getAttachedSetIds(suite.getId()));
     }
 }

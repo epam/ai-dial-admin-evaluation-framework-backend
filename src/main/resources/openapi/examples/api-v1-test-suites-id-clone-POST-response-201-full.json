@@ -52,6 +52,9 @@
       }
     ],
     "valid": true,
+    "metricSetIds": [
+      "990e8400-e29b-41d4-a716-446655440000"
+    ],
     "validationWarnings": [],
     "version": 0,
     "createdBy": "user@example.com",

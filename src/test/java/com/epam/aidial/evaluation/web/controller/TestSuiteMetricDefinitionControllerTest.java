@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -40,6 +41,9 @@ class TestSuiteMetricDefinitionControllerTest {
         TestSuiteMetricDefinitionController controller =
                 new TestSuiteMetricDefinitionController(service, paginationParamResolver);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                // Standalone MockMvc has no Spring Security: without this resolver the @AuthenticationPrincipal Jwt
+                // parameter would be bound as a model attribute. With no authentication it resolves to null.
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setMessageConverters(new JacksonJsonHttpMessageConverter())
                 .build();
     }
@@ -77,7 +81,7 @@ class TestSuiteMetricDefinitionControllerTest {
         // Guard the test premise: the request JSON must NOT carry an 'enabled' field.
         assertThat(body).doesNotContain("enabled");
 
-        when(service.create(eq(testSuiteId), any())).thenReturn(new TestSuiteMetricDefinitionResponseDto());
+        when(service.create(eq(testSuiteId), any(), any())).thenReturn(new TestSuiteMetricDefinitionResponseDto());
 
         mockMvc.perform(post("/api/v1/test-suites/{testSuiteId}/metric-definitions", testSuiteId)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -86,7 +90,7 @@ class TestSuiteMetricDefinitionControllerTest {
 
         ArgumentCaptor<TestSuiteMetricDefinitionRequestDto> captor =
                 ArgumentCaptor.forClass(TestSuiteMetricDefinitionRequestDto.class);
-        verify(service).create(eq(testSuiteId), captor.capture());
+        verify(service).create(eq(testSuiteId), captor.capture(), any());
 
         TestSuiteMetricDefinitionRequestDto captured = captor.getValue();
         assertThat(captured.isEnabled())

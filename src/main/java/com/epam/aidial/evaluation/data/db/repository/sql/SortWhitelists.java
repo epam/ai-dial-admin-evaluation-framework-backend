@@ -2,6 +2,7 @@ package com.epam.aidial.evaluation.data.db.repository.sql;
 
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.Datasets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricDeclarations;
+import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricSets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestCases;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteMetricDefinitions;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteRuns;
@@ -21,6 +22,19 @@ public final class SortWhitelists {
                     "createdAt", Datasets.DATASETS.CREATED_AT_MS,
                     "updatedAt", Datasets.DATASETS.UPDATED_AT_MS,
                     "version", Datasets.DATASETS.VERSION),
+            List.of(SortKey.builder()
+                    .field("createdAt")
+                    .direction(PageRequest.SortDirection.DESC)
+                    .build()));
+
+    public static final SortSpec METRIC_SETS = SortSpec.of(
+            Map.of(
+                    "id", MetricSets.METRIC_SETS.ID,
+                    "name", MetricSets.METRIC_SETS.NAME,
+                    "createdBy", MetricSets.METRIC_SETS.CREATED_BY,
+                    "createdAt", MetricSets.METRIC_SETS.CREATED_AT_MS,
+                    "updatedAt", MetricSets.METRIC_SETS.UPDATED_AT_MS,
+                    "version", MetricSets.METRIC_SETS.VERSION),
             List.of(SortKey.builder()
                     .field("createdAt")
                     .direction(PageRequest.SortDirection.DESC)

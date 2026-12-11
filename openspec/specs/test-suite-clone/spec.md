@@ -78,7 +78,7 @@ When the source suite is bound to a dataset whose `visibility` is `PRIVATE` and 
 | SKILL column survives clone | a suite or dataset with a `SKILL` column and values is cloned | the clone SHALL have the same `SKILL` column type and the same string values, and no file copy SHALL be attempted for them |
 
 ### Requirement: Clone request DTO
-The system SHALL use a dedicated `TestSuiteCloneRequestDto` with `name` as `@NotBlank @Size(max = 255)` and all other suite-level fields as optional (nullable). Null fields SHALL mean "inherit from source." The DTO SHALL NOT include `suiteType` (always inherited), SHALL NOT include `routesRef` (always inherited from the source suite), SHALL NOT include `testCaseSchema` (schema lives on the dataset; suite has no schema field), and SHALL NOT include any test-case exclusion list. The DTO SHALL include an optional `datasetId` field; when supplied, the cloned suite SHALL reference the supplied dataset; when null/absent, it SHALL inherit the source suite's `datasetId`.
+The system SHALL use a dedicated `TestSuiteCloneRequestDto` with `name` as `@NotBlank @Size(max = 255)` and all other suite-level fields as optional (nullable). Null fields SHALL mean "inherit from source." The DTO SHALL NOT include `suiteType` (always inherited), SHALL NOT include `routesRef` (always inherited from the source suite), SHALL NOT include `testCaseSchema` (schema lives on the dataset; suite has no schema field), and SHALL NOT include any test-case exclusion list. The DTO SHALL include an optional `metricSetIds` field (see "Metric Set handling in suite clone") and an optional `datasetId` field; when supplied, the cloned suite SHALL reference the supplied dataset; when null/absent, it SHALL inherit the source suite's `datasetId`.
 Status: **Implemented**
 
 Overridable fields: `description`, `datasetId`, `deploymentRef`, `endpointRef`, `responseColumns`, `requestTemplate`, `inputBindings`, `mcpDeploymentRef`, `toolRef`, `argumentTemplate`.
@@ -122,32 +122,27 @@ Overridable fields: `description`, `datasetId`, `deploymentRef`, `endpointRef`, 
 - **THEN** system SHALL ignore the unknown field and the cloned suite SHALL carry no exclusion state; narrowing the clone's runnable subset is done by setting its `testCaseFilter` through a subsequent suite update (see `suite-test-case-filter`)
 
 ### Requirement: TSMD cloning
-The system SHALL clone all test suite metric definitions from the source suite into the new suite. For each source TSMD, every field SHALL be copied verbatim into the cloned TSMD, **except**:
+The system SHALL clone the source suite's metric definitions through its Metric Sets (see "Metric Set handling in suite clone"): the source's PRIVATE set is copied into a new PRIVATE set of the clone, and every metric definition of it is copied. Every field SHALL be copied verbatim, **except**:
 - `id` — SHALL be a freshly generated UUID
-- `testSuiteId` — SHALL be the new suite's ID
-- `createdAt`/`updatedAt` (or equivalent) — SHALL be fresh timestamps
+- `metricSetId` — SHALL be the clone's new PRIVATE set
+- `createdAt`/`updatedAt` — SHALL be fresh timestamps
 - `configBindings`/`inputBindings` — copied but with suite-scoped file references rewritten per the "File reference rewriting" requirement below
-- `isValid`/`validationWarnings` — determined by the revalidation rules below, not copied unconditionally
 
 This default-copy rule means a new TSMD field introduced by a future change (e.g. `condition`, the JSONata conditional-metric-execution gating expression) is cloned automatically without requiring this spec to be updated — unless that field needs its own exception, which MUST be added to the list above.
 
-The cloned TSMD's `isValid` and `validationWarnings` SHALL be determined by whether **TSMD revalidation is required**:
-
-- **TSMD revalidation is required** when the clone request supplies a `datasetId` override that differs from the source suite's `datasetId`, OR supplies a `responseColumns` override. In this case the cloned TSMD's `isValid` and `validationWarnings` SHALL be recomputed synchronously, inside the clone transaction, against the resolved dataset's `testCaseSchema` and the cloned suite's `responseColumns`.
-- **TSMD revalidation is NOT required** when the clone request supplies neither a differing `datasetId` override nor a `responseColumns` override (including the private-dataset auto-clone, where the cloned dataset's `testCaseSchema` is copied verbatim). In this case every input to TSMD validation is identical to the source, and the cloned TSMD's `isValid` and `validationWarnings` SHALL be copied verbatim from the source TSMD.
-
-In both cases validation is synchronous and within the clone transaction; the clone SHALL NOT spawn an async `RevalidationTask` for TSMDs. Status: **Implemented**
+The stored `isValid` and `validationWarnings` of each copied metric SHALL be copied verbatim from the source metric, whatever overrides the clone request supplies: stored validity is suite-independent, and binding validity in the clone's context (its dataset and response columns) is computed on read (see `tsmd-validation`). The clone SHALL NOT spawn an async `RevalidationTask` for metric definitions.
+Status: **Implemented**
 
 #### Scenario: TSMDs are deep-copied
-- **WHEN** source suite has 2 TSMDs
-- **THEN** cloned suite SHALL have 2 TSMDs with identical configuration but new UUIDs
+- **WHEN** source suite has a private set with 2 TSMDs
+- **THEN** cloned suite SHALL have a new private set with 2 TSMDs with identical configuration but new UUIDs
 
 #### Scenario: TSMD condition is preserved
 - **WHEN** a source TSMD has a non-null `condition` (JSONata gating expression)
-- **THEN** the cloned TSMD SHALL carry the identical `condition` value, regardless of whether TSMD revalidation is required
+- **THEN** the cloned TSMD SHALL carry the identical `condition` value
 
 #### Scenario: Paginated TSMD copying
-- **WHEN** source suite has more TSMDs than the configured batch size
+- **WHEN** the source private set has more TSMDs than the configured batch size
 - **THEN** system SHALL read and insert TSMDs in paginated batches
 
 #### Scenario: TSMD referencing deleted metric declaration is skipped
@@ -155,25 +150,29 @@ In both cases validation is synchronous and within the clone transaction; the cl
 - **THEN** that TSMD SHALL be silently excluded from the cloned suite (the INNER JOIN on `metric_declarations` excludes the orphaned row)
 - **AND** no error SHALL be thrown; remaining valid TSMDs are cloned normally
 
-#### Scenario: Validity is copied verbatim on a vanilla clone
-- **WHEN** client clones with `{"name": "Copy"}` only (no `datasetId` or `responseColumns` override) and a source TSMD has `isValid = true` with empty `validationWarnings`
-- **THEN** the corresponding cloned TSMD SHALL have `isValid = true` and the same `validationWarnings`, with no recompute performed
-
-#### Scenario: Invalid source TSMD validity is preserved on a vanilla clone
-- **WHEN** client clones with no `datasetId` or `responseColumns` override and a source TSMD has `isValid = false` with one or more `validationWarnings`
+#### Scenario: Stored validity is copied verbatim
+- **WHEN** a source TSMD has `isValid = false` with one or more `validationWarnings`, with or without a `datasetId` or `responseColumns` override
 - **THEN** the corresponding cloned TSMD SHALL have `isValid = false` and the same `validationWarnings` copied verbatim
 
-#### Scenario: Validity is copied verbatim on a private-dataset auto-clone
-- **WHEN** the source suite is bound to a PRIVATE dataset, the client supplies no `datasetId` override, and the dataset is auto-cloned with its `testCaseSchema` copied verbatim
-- **THEN** each cloned TSMD SHALL have its `isValid` and `validationWarnings` copied verbatim from the source TSMD (no recompute)
-
-#### Scenario: Validity is recomputed when datasetId is overridden
-- **WHEN** client clones with `{"name": "Copy", "datasetId": "<other-id>"}` where the supplied dataset's `testCaseSchema` differs such that a TSMD's test-case-bound parameter no longer resolves
-- **THEN** that cloned TSMD's `isValid` and `validationWarnings` SHALL reflect synchronous revalidation against the supplied dataset's schema, independent of the source TSMD's stored validity
-
-#### Scenario: Validity is recomputed when responseColumns is overridden
+#### Scenario: Validity in the clone's context follows its overrides
 - **WHEN** client clones with a `responseColumns` override that removes a column referenced by a TSMD's response-bound parameter
-- **THEN** that cloned TSMD's `isValid` SHALL be `false` with a corresponding unresolved-reference warning, reflecting synchronous revalidation against the overridden response columns
+- **THEN** the next read of the clone's metrics SHALL report that TSMD as invalid with an unresolved-reference warning, because validity in the clone's context is computed on read
+
+### Requirement: Metric Set handling in suite clone
+`POST /api/v1/test-suites/{id}/clone` SHALL clone each PRIVATE attached set (fresh set and metric ids, `@ef/suites/{old}/` references rewritten to the clone suite) and attach the copies to the clone, and SHALL attach PUBLIC sets by reference. `TestSuiteCloneRequestDto.metricSetIds`, when present, SHALL replace the PUBLIC sets attached to the clone (as `datasetId` replaces a shared dataset); the source's PRIVATE set SHALL still be copied, and the list SHALL NOT include a PRIVATE set (HTTP 409 `PRIVATE_METRIC_SET_ALREADY_ATTACHED`). Collisions across the resulting sets SHALL yield HTTP 409 `METRIC_NAME_COLLISION`.
+Status: **Implemented**
+
+#### Scenario: PUBLIC set shared by the clone
+- **WHEN** a suite with an attached PUBLIC set is cloned
+- **THEN** the clone SHALL be attached to the same set
+
+#### Scenario: PRIVATE set copied
+- **WHEN** a suite with a PRIVATE set is cloned
+- **THEN** the clone SHALL have a new PRIVATE set with identical metrics and the source's set SHALL be unchanged
+
+#### Scenario: metricSetIds override
+- **WHEN** a clone request lists a different PUBLIC set
+- **THEN** the clone's PUBLIC sets SHALL be exactly the listed ones and a copy of the source's PRIVATE set SHALL still be attached
 
 ### Requirement: DIAL file cloning
 The system SHALL copy suite-level files from the source suite's DIAL storage folder (`{bucket}/suites/{sourceId}/`) to the cloned suite's folder (`{bucket}/suites/{newId}/`). File copy SHALL happen before the database transaction. Only files referenced by suite-level configuration (multipart bodies in `requestTemplate`, file references in `inputBindings`, TSMD-level `configBindings`/`inputBindings`) are within scope. Test-case-scoped files are NOT copied because test cases are not cloned — they remain in the shared dataset and continue to reference their existing paths.
@@ -225,7 +224,7 @@ Status: **Planned**
 
 #### Scenario: No revalidation task when datasetId is overridden
 - **WHEN** client clones with `{"name": "Copy", "datasetId": "<other-id>"}` and the supplied dataset exists
-- **THEN** the cloned suite's bindings, response columns, and metric definitions SHALL be re-validated synchronously against the new dataset's schema (matching the suite-PUT-rebind path documented in the `test-suites` spec); `isValid` / `validationWarnings` reflect the result; the clone response SHALL NOT include an async `RevalidationTask`
+- **THEN** the cloned suite's bindings and response columns SHALL be validated synchronously against the new dataset's schema (matching the suite-PUT-rebind path documented in the `test-suites` spec) and its metric definitions SHALL be evaluated against it on read; `isValid` / `validationWarnings` reflect the suite-level result; the clone response SHALL NOT include an async `RevalidationTask`
 
 #### Scenario: Cloned suite validation is determined synchronously at clone time
 - **WHEN** clone is created
@@ -278,6 +277,8 @@ The clone endpoint SHALL have OpenAPI annotations including operation summary, r
 - **THEN** the clone endpoint SHALL appear with description, request body schema, and response examples
 
 ## Implementation Notes
+
+- Metric Sets: `TestSuiteCloneService` asks `MetricSetCloneService.planSuiteClone` for the sets (before any file copy or write), validates score references against `namesOf(plan)`, and calls `applySuiteClone` inside the clone transaction; `metricSetIds` is a field of `TestSuiteCloneRequestDto` in `evaluation-runner-core`.
 
 - `TestSuiteMapper.toCloneEntity` inherits `routesRef`; `TestSuiteCloneService` validates the effective cloned suite through the shared write-time validator before persistence.
 - Endpoint: `TestSuiteController.cloneTestSuite`; orchestration in `TestSuiteCloneService`; suite entity built

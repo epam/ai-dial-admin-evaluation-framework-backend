@@ -6,10 +6,14 @@ import static org.mockito.Mockito.when;
 
 import com.epam.aidial.evaluation.data.db.model.Dataset;
 import com.epam.aidial.evaluation.data.db.model.DatasetVisibility;
+import com.epam.aidial.evaluation.data.db.model.MetricSet;
+import com.epam.aidial.evaluation.data.db.model.MetricSetVisibility;
 import com.epam.aidial.evaluation.data.db.model.TestCase;
 import com.epam.aidial.evaluation.data.db.model.TestSuite;
 import com.epam.aidial.evaluation.data.db.model.TestSuiteMetricDefinition;
+import com.epam.aidial.evaluation.data.db.model.pagination.PageRequest;
 import com.epam.aidial.evaluation.data.db.repository.DatasetRepository;
+import com.epam.aidial.evaluation.data.db.repository.MetricSetRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestCaseRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteMetricDefinitionRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteRepository;
@@ -96,6 +100,9 @@ public abstract class TestSuiteCloneFunctionalTests extends BaseFunctionalTest {
 
     @Autowired
     private TestSuiteRunRepository testSuiteRunRepository;
+
+    @Autowired
+    private MetricSetRepository metricSetRepository;
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -439,14 +446,19 @@ public abstract class TestSuiteCloneFunctionalTests extends BaseFunctionalTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         UUID clonedId = response.getBody().getSuite().getId();
-        List<TestSuiteMetricDefinitionResponseDto> clonedTsmds = listTsmds(clonedId);
+        // Stored (suite-independent) validity is what the clone copies; the alias read recomputes per suite.
+        List<TestSuiteMetricDefinition> clonedTsmds = tsmdRepository.findBatchByTestSuiteId(clonedId, 0, 10);
         assertThat(clonedTsmds).hasSize(2);
 
         // No override → validity is copied verbatim, not recomputed
-        assertThat(tsmdByName(clonedTsmds, "ValidM").isValid()).isTrue();
-        TestSuiteMetricDefinitionResponseDto clonedInvalid = tsmdByName(clonedTsmds, "InvalidM");
+        assertThat(storedTsmdByName(clonedTsmds, "ValidM").isValid()).isTrue();
+        TestSuiteMetricDefinition clonedInvalid = storedTsmdByName(clonedTsmds, "InvalidM");
         assertThat(clonedInvalid.isValid()).isFalse();
-        assertThat(clonedInvalid.getValidationWarnings()).isNotEmpty();
+        assertThat(clonedInvalid.getValidationWarnings()).contains("REQUIRED");
+    }
+
+    private static TestSuiteMetricDefinition storedTsmdByName(List<TestSuiteMetricDefinition> tsmds, String name) {
+        return tsmds.stream().filter(t -> name.equals(t.getName())).findFirst().orElseThrow();
     }
 
     @Test
@@ -685,6 +697,129 @@ public abstract class TestSuiteCloneFunctionalTests extends BaseFunctionalTest {
                 .filter(t -> name.equals(t.getName()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Cloned TSMD not found by name: " + name));
+    }
+
+    // -----------------------------------------------------------------------
+    // Metric Sets: PUBLIC shared by reference, PRIVATE copied, metricSetIds override
+    // -----------------------------------------------------------------------
+
+    @Test
+    @DisplayName("clone attaches PUBLIC sets by reference and copies the PRIVATE set into a new private set")
+    void cloneSharesPublicSetsAndCopiesPrivateSet() {
+        TestSuiteResponseDto source = createDeploymentSuite("MS Source " + UUID.randomUUID());
+        MetricSet shared =
+                metaTestDataHelper.createMetricSet("ms-clone-" + UUID.randomUUID(), MetricSetVisibility.PUBLIC);
+        metaTestDataHelper.createMetricDefinitionInSet(
+                shared.getId(), SEED_ACCURACY_ID, SEED_ACCURACY_VERSION_ID, "SharedM");
+        metaTestDataHelper.attachMetricSet(source.getId(), shared.getId());
+        metaTestDataHelper.createTestSuiteMetricDefinition(
+                source.getId(), SEED_ACCURACY_ID, SEED_ACCURACY_VERSION_ID, "OwnM");
+        MetricSet sourcePrivate =
+                metricSetRepository.findAttachedPrivateSet(source.getId()).orElseThrow();
+
+        TestSuiteUpdateResultDto result = cloneSuite(source.getId(), null);
+
+        UUID clonedId = result.getSuite().getId();
+        MetricSet clonedPrivate =
+                metricSetRepository.findAttachedPrivateSet(clonedId).orElseThrow();
+        assertThat(clonedPrivate.getId()).isNotEqualTo(sourcePrivate.getId());
+        assertThat(result.getSuite().getMetricSetIds())
+                .containsExactlyInAnyOrder(shared.getId(), clonedPrivate.getId());
+        assertThat(metricSetRepository.findDependents(shared.getId()))
+                .extracting(dependent -> dependent.getId())
+                .contains(source.getId(), clonedId);
+        assertThat(tsmdRepository.findBatchByMetricSetId(clonedPrivate.getId(), 0, 10))
+                .extracting(TestSuiteMetricDefinition::getName)
+                .containsExactly("OwnM");
+        assertThat(tsmdRepository.findBatchByMetricSetId(sourcePrivate.getId(), 0, 10))
+                .extracting(TestSuiteMetricDefinition::getName)
+                .containsExactly("OwnM");
+    }
+
+    @Test
+    @DisplayName("clone with metricSetIds replaces only the PUBLIC sets and still copies the PRIVATE set")
+    void cloneMetricSetIdsOverrideReplacesPublicSetsOnly() {
+        TestSuiteResponseDto source = createDeploymentSuite("MS Override Source " + UUID.randomUUID());
+        metaTestDataHelper.createTestSuiteMetricDefinition(
+                source.getId(), SEED_ACCURACY_ID, SEED_ACCURACY_VERSION_ID, "OwnM");
+        MetricSet other =
+                metaTestDataHelper.createMetricSet("ms-other-" + UUID.randomUUID(), MetricSetVisibility.PUBLIC);
+        metaTestDataHelper.createMetricDefinitionInSet(
+                other.getId(), SEED_ACCURACY_ID, SEED_ACCURACY_VERSION_ID, "OtherM");
+
+        TestSuiteUpdateResultDto result = cloneSuite(source.getId(), List.of(other.getId()));
+
+        MetricSet clonedPrivate = metricSetRepository
+                .findAttachedPrivateSet(result.getSuite().getId())
+                .orElseThrow();
+        assertThat(result.getSuite().getMetricSetIds()).containsExactlyInAnyOrder(other.getId(), clonedPrivate.getId());
+        assertThat(tsmdRepository.findBatchByMetricSetId(clonedPrivate.getId(), 0, 10))
+                .extracting(TestSuiteMetricDefinition::getName)
+                .containsExactly("OwnM");
+    }
+
+    @Test
+    @DisplayName("clone with a PRIVATE set in metricSetIds is a 409 PRIVATE_METRIC_SET_ALREADY_ATTACHED and nothing"
+            + " is created")
+    void cloneRejectsPrivateSetInOverride() {
+        TestSuiteResponseDto source = createDeploymentSuite("MS Private Override Source " + UUID.randomUUID());
+        metaTestDataHelper.createTestSuiteMetricDefinition(
+                source.getId(), SEED_ACCURACY_ID, SEED_ACCURACY_VERSION_ID, "OwnM");
+        UUID privateId = metricSetRepository
+                .findAttachedPrivateSet(source.getId())
+                .orElseThrow()
+                .getId();
+        String cloneName = "MS Private Override Clone " + UUID.randomUUID();
+
+        ResponseEntity<Map<String, Object>> response = restTemplate.exchange(
+                apiUrl("/test-suites/" + source.getId() + "/clone"),
+                HttpMethod.POST,
+                jsonEntity(TestSuiteCloneRequestDto.builder()
+                        .name(cloneName)
+                        .metricSetIds(List.of(privateId))
+                        .build()),
+                new ParameterizedTypeReference<>() {});
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody()).containsEntry("code", "PRIVATE_METRIC_SET_ALREADY_ATTACHED");
+        assertThat(testSuiteRepository
+                        .findAll(PageRequest.builder().page(0).size(1000).build(), List.of(), false)
+                        .getContent())
+                .noneMatch(suite -> cloneName.equals(suite.getName()));
+    }
+
+    @Test
+    @DisplayName("clone with metricSetIds whose metric names collide is a 409 METRIC_NAME_COLLISION")
+    void cloneRejectsCollidingOverride() {
+        TestSuiteResponseDto source = createDeploymentSuite("MS Collide Source " + UUID.randomUUID());
+        MetricSet one = metaTestDataHelper.createMetricSet("ms-c1-" + UUID.randomUUID(), MetricSetVisibility.PUBLIC);
+        MetricSet two = metaTestDataHelper.createMetricSet("ms-c2-" + UUID.randomUUID(), MetricSetVisibility.PUBLIC);
+        metaTestDataHelper.createMetricDefinitionInSet(one.getId(), SEED_ACCURACY_ID, SEED_ACCURACY_VERSION_ID, "Same");
+        metaTestDataHelper.createMetricDefinitionInSet(two.getId(), SEED_ACCURACY_ID, SEED_ACCURACY_VERSION_ID, "same");
+
+        ResponseEntity<Map<String, Object>> response = restTemplate.exchange(
+                apiUrl("/test-suites/" + source.getId() + "/clone"),
+                HttpMethod.POST,
+                jsonEntity(TestSuiteCloneRequestDto.builder()
+                        .name("MS Collide Clone " + UUID.randomUUID())
+                        .metricSetIds(List.of(one.getId(), two.getId()))
+                        .build()),
+                new ParameterizedTypeReference<>() {});
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody()).containsEntry("code", "METRIC_NAME_COLLISION");
+    }
+
+    private TestSuiteUpdateResultDto cloneSuite(UUID sourceId, List<UUID> metricSetIds) {
+        ResponseEntity<TestSuiteUpdateResultDto> response = restTemplate.postForEntity(
+                apiUrl("/test-suites/" + sourceId + "/clone"),
+                jsonEntity(TestSuiteCloneRequestDto.builder()
+                        .name("MS Clone " + UUID.randomUUID())
+                        .metricSetIds(metricSetIds)
+                        .build()),
+                TestSuiteUpdateResultDto.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        return response.getBody();
     }
 
     private TestSuiteResponseDto createDeploymentSuite(String name) {

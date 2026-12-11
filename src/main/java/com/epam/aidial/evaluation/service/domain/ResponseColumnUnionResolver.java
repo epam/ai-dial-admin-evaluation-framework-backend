@@ -38,8 +38,8 @@ public class ResponseColumnUnionResolver {
 
     /**
      * Union from a persisted entity — decodes both JSONB columns via {@link JsonbMapper}. Used to
-     * derive the union that must be handed to {@code TestSuiteMetricDefinitionService.revalidateAllForSuite}
-     * after a suite update.
+     * derive the union a suite's metric definitions are validated against (see
+     * {@code SuiteMetricContextValidator}).
      */
     public List<ResponseColumnDefinitionDto> unionFrom(TestSuite entity) {
         List<ResponseColumnDefinitionDto> suiteColumns = jsonbMapper.mapResponseColumns(entity.getResponseColumns());
@@ -59,7 +59,7 @@ public class ResponseColumnUnionResolver {
 
     /**
      * Serialized-JSON variant of {@link #unionFrom(TestSuite)}, for callers that need the union as a
-     * JSONB-ready string (e.g. {@code TestSuiteMetricDefinitionService.revalidateAllForSuite}).
+     * JSONB-ready string (e.g. {@code SuiteMetricContextValidator}, which hands it to metric validation).
      */
     public String unionJson(TestSuite entity) {
         return jsonbMapper.mapResponseColumns(unionFrom(entity));

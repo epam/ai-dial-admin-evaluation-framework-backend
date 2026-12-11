@@ -1,21 +1,26 @@
 package com.epam.aidial.evaluation.functional.helper;
 
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.DATASETS;
+import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.METRIC_SETS;
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.RUN_METRIC_SNAPSHOTS;
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.TEST_CASES;
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.TEST_SUITES;
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.TEST_SUITE_METRIC_DEFINITIONS;
+import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.TEST_SUITE_METRIC_SETS;
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.TEST_SUITE_RUNS;
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.TEST_SUITE_SCHEDULES;
 
 import com.epam.aidial.evaluation.data.db.model.Dataset;
 import com.epam.aidial.evaluation.data.db.model.DatasetVisibility;
+import com.epam.aidial.evaluation.data.db.model.MetricSet;
+import com.epam.aidial.evaluation.data.db.model.MetricSetVisibility;
 import com.epam.aidial.evaluation.data.db.model.RunStatus;
 import com.epam.aidial.evaluation.data.db.model.TestCase;
 import com.epam.aidial.evaluation.data.db.model.TestSuite;
 import com.epam.aidial.evaluation.data.db.model.TestSuiteMetricDefinition;
 import com.epam.aidial.evaluation.data.db.model.TestSuiteRun;
 import com.epam.aidial.evaluation.data.db.repository.DatasetRepository;
+import com.epam.aidial.evaluation.data.db.repository.MetricSetRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestCaseRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteMetricDefinitionRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteRepository;
@@ -45,6 +50,7 @@ public class MetaTestDataHelper {
     private final TestSuiteMetricDefinitionRepository tsmdRepository;
     private final TestCaseRepository testCaseRepository;
     private final DatasetRepository datasetRepository;
+    private final MetricSetRepository metricSetRepository;
     private final DSLContext metaDsl;
     private final SuiteScoreWarningsRefresher suiteScoreWarningsRefresher;
 
@@ -186,6 +192,22 @@ public class MetaTestDataHelper {
                 .valid(true)
                 .build();
         return testSuiteRepository.save(suite);
+    }
+
+    /** Creates a suite whose request #0 declares the given response columns (JSON array of column definitions). */
+    @Transactional("metaTransactionManager")
+    public TestSuite createTestSuiteWithResponseColumns(String name, String responseColumnsJson) {
+        Dataset dataset = createDataset("DATASET_" + name);
+        return testSuiteRepository.save(TestSuite.builder()
+                .name(name)
+                .createdBy("test-user")
+                .datasetId(dataset.getId())
+                .responseColumns(responseColumnsJson)
+                .inputBindings("[]")
+                .additionalRequests("[]")
+                .validationWarnings("[]")
+                .valid(true)
+                .build());
     }
 
     /**
@@ -465,6 +487,7 @@ public class MetaTestDataHelper {
             String inputBindings,
             String condition) {
         TestSuiteMetricDefinition tsmd = TestSuiteMetricDefinition.builder()
+                .metricSetId(findOrCreatePrivateMetricSet(testSuiteId).getId())
                 .testSuiteId(testSuiteId)
                 .metricDeclarationId(metricDeclarationId)
                 .metricDeclarationVersionId(metricDeclarationVersionId)
@@ -479,14 +502,98 @@ public class MetaTestDataHelper {
         return tsmdRepository.save(tsmd);
     }
 
+    /** The suite's PRIVATE Metric Set, created and attached on first use (mirrors the inline-add behaviour). */
+    @Transactional("metaTransactionManager")
+    public MetricSet findOrCreatePrivateMetricSet(UUID testSuiteId) {
+        return metricSetRepository.findAttachedPrivateSet(testSuiteId).orElseGet(() -> {
+            MetricSet created = createMetricSet(null, MetricSetVisibility.PRIVATE);
+            metricSetRepository.attach(testSuiteId, created.getId());
+            return created;
+        });
+    }
+
+    /** Creates a Metric Set; a null name derives {@code METRIC_SET_<id>} like application-created private sets. */
+    @Transactional("metaTransactionManager")
+    public MetricSet createMetricSet(String name, MetricSetVisibility visibility) {
+        final UUID id = UUID.randomUUID();
+        return metricSetRepository.create(MetricSet.builder()
+                .id(id)
+                .name(name != null ? name : "METRIC_SET_" + id)
+                .visibility(visibility)
+                .createdBy("test-user")
+                .build());
+    }
+
+    /** Adds a valid, enabled metric definition straight into the given Metric Set (any visibility). */
+    @Transactional("metaTransactionManager")
+    public TestSuiteMetricDefinition createMetricDefinitionInSet(
+            UUID metricSetId, UUID metricDeclarationId, UUID metricDeclarationVersionId, String name) {
+        return tsmdRepository.save(TestSuiteMetricDefinition.builder()
+                .metricSetId(metricSetId)
+                .metricDeclarationId(metricDeclarationId)
+                .metricDeclarationVersionId(metricDeclarationVersionId)
+                .name(name)
+                .enabled(true)
+                .valid(true)
+                .validationWarnings("[]")
+                .configBindings("[]")
+                .inputBindings("[]")
+                .build());
+    }
+
+    /** Adds a valid, enabled metric with the given input bindings JSON straight into the given Metric Set. */
+    @Transactional("metaTransactionManager")
+    public TestSuiteMetricDefinition createMetricDefinitionInSet(
+            UUID metricSetId,
+            UUID metricDeclarationId,
+            UUID metricDeclarationVersionId,
+            String name,
+            String inputBindings) {
+        return tsmdRepository.save(TestSuiteMetricDefinition.builder()
+                .metricSetId(metricSetId)
+                .metricDeclarationId(metricDeclarationId)
+                .metricDeclarationVersionId(metricDeclarationVersionId)
+                .name(name)
+                .enabled(true)
+                .valid(true)
+                .validationWarnings("[]")
+                .configBindings("[]")
+                .inputBindings(inputBindings)
+                .build());
+    }
+
+    @Transactional("metaTransactionManager")
+    public void attachMetricSet(UUID testSuiteId, UUID metricSetId) {
+        metricSetRepository.attach(testSuiteId, metricSetId);
+    }
+
+    /** Stores the suite's overall score (its JSON form) and recomputes the score-reference warnings. */
+    @Transactional("metaTransactionManager")
+    public void setOverallScore(UUID suiteId, String overallScoreJson) {
+        TestSuite existing = testSuiteRepository.findById(suiteId).orElseThrow();
+        existing.setOverallScore(overallScoreJson);
+        testSuiteRepository.save(existing);
+        refreshSuiteScoreWarnings(suiteId);
+    }
+
     @Transactional("metaTransactionManager")
     public void forceTsmdInvalid(UUID tsmdId, String warningsJson) {
         tsmdRepository.updateValidation(tsmdId, false, warningsJson);
     }
 
+    /** Back-door switch of a metric definition's {@code enabled} flag. */
+    @Transactional("metaTransactionManager")
+    public void setMetricEnabled(UUID tsmdId, boolean enabled) {
+        TestSuiteMetricDefinition existing = tsmdRepository.findById(tsmdId).orElseThrow();
+        existing.setEnabled(enabled);
+        tsmdRepository.update(existing);
+    }
+
     @Transactional("metaTransactionManager")
     public void clearTestSuiteMetricDefinitions() {
         metaDsl.deleteFrom(TEST_SUITE_METRIC_DEFINITIONS).execute();
+        metaDsl.deleteFrom(TEST_SUITE_METRIC_SETS).execute();
+        metaDsl.deleteFrom(METRIC_SETS).execute();
     }
 
     public long countMetricDefinitions(UUID testSuiteId) {

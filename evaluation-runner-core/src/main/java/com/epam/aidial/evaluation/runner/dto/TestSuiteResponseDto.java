@@ -35,6 +35,12 @@ public class TestSuiteResponseDto {
             description = "Identifier of the Dataset that owns this suite's test cases and test-case schema")
     private UUID datasetId;
 
+    @Builder.Default
+    @Schema(
+            description = "Ids of the Metric Sets attached to this suite (PUBLIC and PRIVATE), ascending",
+            example = "[\"11111111-1111-1111-1111-111111111111\"]")
+    private List<UUID> metricSetIds = List.of();
+
     private DeploymentReferenceDto deploymentRef;
 
     @Schema(description = "Canonical global DIAL Core Route reference (ROUTE suites only)")

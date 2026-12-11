@@ -24,6 +24,8 @@ import com.epam.aidial.evaluation.client.metricprovider.dto.MetricOutputFieldDto
 import com.epam.aidial.evaluation.constants.ValidationConstants;
 import com.epam.aidial.evaluation.data.db.analytics.model.MetricScoreResult;
 import com.epam.aidial.evaluation.data.db.analytics.repository.MetricScoreResultRepository;
+import com.epam.aidial.evaluation.data.db.model.MetricSet;
+import com.epam.aidial.evaluation.data.db.model.MetricSetVisibility;
 import com.epam.aidial.evaluation.data.db.model.RunStatus;
 import com.epam.aidial.evaluation.data.db.model.TestSuiteRun;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteRunRepository;
@@ -1179,6 +1181,64 @@ public abstract class TestSuiteRunFunctionalTests extends BaseFunctionalTest {
         String computationId = (String) snapshots.get(0).get("computation_id");
         assertThat(computationId).isNotNull();
         assertThat(evalSummaries).allMatch(s -> computationId.equals(s.get("computation_id")));
+    }
+
+    @Test
+    @DisplayName("Should run the metrics of every attached Metric Set (PUBLIC and PRIVATE) in one computation")
+    void shouldRunMetricsOfAllAttachedMetricSets() {
+        TestSuiteResponseDto suite = createTestSuiteWithResponseColumn("Suite With Two Metric Sets");
+        createTestCaseForSuite(suite.getId(), "TC1", Map.of("expected", "answer1"));
+
+        metricDeclarationTestDataProvider.insertSeedMetricDeclarations();
+        metricDeclarationTestDataProvider.insertSeedVersionForAccuracy();
+        UUID declarationId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID versionId = UUID.fromString("770e8400-e29b-41d4-a716-446655440001");
+        String inputBindings = """
+            [{"property": "actual", "source": {"$type": "Response", "columnName": "answer"}}]
+            """.trim();
+
+        metaTestDataHelper.createTestSuiteMetricDefinition(
+                suite.getId(), declarationId, versionId, "OwnAccuracy", "[]", inputBindings);
+        MetricSet shared =
+                metaTestDataHelper.createMetricSet("run-shared-" + UUID.randomUUID(), MetricSetVisibility.PUBLIC);
+        metaTestDataHelper.createMetricDefinitionInSet(
+                shared.getId(), declarationId, versionId, "SharedAccuracy", inputBindings);
+        metaTestDataHelper.attachMetricSet(suite.getId(), shared.getId());
+
+        new MetricEvaluationTestHelper(deploymentInvoker, metricProviderClient)
+                .withDeploymentSuccess(Map.of(
+                        "id",
+                        "mock-chatcmpl-1",
+                        "choices",
+                        List.of(Map.of("message", Map.of("content", "Mocked answer.")))))
+                .withMetricResponse(
+                        "Accuracy",
+                        EvaluationResponseDto.builder()
+                                .metricName("Accuracy")
+                                .output(Map.of(
+                                        "Accuracy",
+                                        MetricOutputFieldDto.builder()
+                                                .type("value")
+                                                .value(BigDecimal.ONE)
+                                                .build()))
+                                .build())
+                .apply();
+
+        TestSuiteRunResponseDto run = createRunAndAwaitTerminal(suite.getId(), 1, null);
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.COMPLETED.name());
+        List<Map<String, Object>> snapshots = metaTestDataHelper.findRunMetricSnapshotsByRunId(run.getId());
+        assertThat(snapshots)
+                .extracting(snapshot -> snapshot.get("tsmd_name"))
+                .containsExactlyInAnyOrder("OwnAccuracy", "SharedAccuracy");
+        assertThat(snapshots)
+                .extracting(snapshot -> snapshot.get("computation_id"))
+                .containsOnly(snapshots.get(0).get("computation_id"));
+        String metricValues = (String) analyticsTestDataHelper
+                .findEvalSummariesByRunId(run.getId())
+                .get(0)
+                .get("metric_values");
+        assertThat(metricValues).contains("OwnAccuracy").contains("SharedAccuracy");
     }
 
     @Test

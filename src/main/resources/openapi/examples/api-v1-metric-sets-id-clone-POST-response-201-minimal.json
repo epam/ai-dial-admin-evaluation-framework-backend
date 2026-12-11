@@ -1,0 +1,10 @@
+{
+  "id": "880e8400-e29b-41d4-a716-446655440002",
+  "name": "RAG quality (clone)",
+  "description": "Faithfulness and answer relevance metrics for RAG applications",
+  "visibility": "PUBLIC",
+  "version": 0,
+  "createdBy": "maintainer@example.com",
+  "createdAt": 1704067200000,
+  "updatedAt": 1704067200000
+}

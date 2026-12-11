@@ -321,6 +321,56 @@ public abstract class OpenApiExamplesFunctionalTests extends BaseFunctionalTest 
                 .startsWith("Page size. Default:");
     }
 
+    @Test
+    @DisplayName("Metric Set endpoints expose their examples and the list endpoint documents its filter and sort"
+            + " fields")
+    void metricSetEndpointsExposeExamplesAndQueryParamDocs() {
+        final JsonNode paths = fetchApiDocs().path("paths");
+        final JsonNode create = paths.path("/api/v1/metric-sets").path("post");
+        final JsonNode list = paths.path("/api/v1/metric-sets").path("get");
+        final JsonNode attach =
+                paths.path("/api/v1/test-suites/{id}/metric-sets").path("put");
+        final JsonNode detach = paths.path("/api/v1/test-suites/{id}/metric-sets/{metricSetId}/detach")
+                .path("post");
+        final JsonNode metricCreate = paths.path("/api/v1/metric-sets/{metricSetId}/metric-definitions")
+                .path("post");
+
+        assertThat(exampleNames(create.path("requestBody").path("content").path(JSON)))
+                .as("create request examples")
+                .containsExactlyInAnyOrder("minimal", "full");
+        assertThat(exampleNames(
+                        create.path("responses").path("201").path("content").path(JSON)))
+                .as("create 201 response examples")
+                .containsExactlyInAnyOrder("minimal", "full");
+        assertThat(exampleNames(
+                        list.path("responses").path("200").path("content").path(JSON)))
+                .as("list 200 response examples")
+                .containsExactlyInAnyOrder("minimal", "full");
+        assertThat(exampleNames(attach.path("requestBody").path("content").path(JSON)))
+                .as("attach request examples")
+                .containsExactlyInAnyOrder("minimal", "full");
+        assertThat(exampleNames(
+                        detach.path("responses").path("200").path("content").path(JSON)))
+                .as("detach 200 response examples")
+                .containsExactly("minimal");
+        assertThat(exampleNames(metricCreate.path("requestBody").path("content").path(JSON)))
+                .as("set-scoped metric create request examples")
+                .containsExactlyInAnyOrder("minimal", "full");
+
+        assertThat(paths.has("/api/v1/metric-sets/{metricSetId}/metric-definitions/aggregated"))
+                .as("set-scoped aggregated list is not exposed")
+                .isFalse();
+        assertThat(paths.has("/api/v1/metric-sets/{metricSetId}/metric-definitions/{id}/aggregated"))
+                .as("set-scoped aggregated get is not exposed")
+                .isFalse();
+        assertThat(parameterDescription(list, "filter"))
+                .as("list filter parameter enumerates the whitelisted fields")
+                .contains("name", "createdBy", "createdAt");
+        assertThat(parameterDescription(list, "sort"))
+                .as("list sort parameter enumerates the whitelisted fields")
+                .contains("name", "createdAt", "version");
+    }
+
     private static Set<String> exampleNames(JsonNode mediaType) {
         final Set<String> names = new TreeSet<>();
         mediaType.path("examples").propertyNames().forEach(names::add);

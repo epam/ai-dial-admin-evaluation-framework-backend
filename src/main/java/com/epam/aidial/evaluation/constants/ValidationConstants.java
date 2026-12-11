@@ -13,6 +13,10 @@ public final class ValidationConstants {
     public static final int MAX_FACT_FIELDS = 128;
     /** Maximum length of a dataset name. Matches the {@code datasets.name VARCHAR(263)} column. */
     public static final int MAX_DATASET_NAME_LENGTH = 263;
+    /** Maximum length of a Metric Set name. Matches the {@code metric_sets.name VARCHAR(255)} column. */
+    public static final int MAX_METRIC_SET_NAME_LENGTH = 255;
+    /** Maximum number of PUBLIC Metric Sets one suite may have attached (its single PRIVATE set is not counted). */
+    public static final int MAX_ATTACHED_PUBLIC_METRIC_SETS = 20;
     /** Maximum number of columns in an EvalSummary CSV export request and in the planner's derived manifest. */
     public static final int MAX_EXPORT_COLUMNS = 512;
     /** Maximum number of run ids in a batch run-costs request. Matches {@code pagination.max-size}. */

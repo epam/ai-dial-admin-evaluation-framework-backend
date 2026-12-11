@@ -7,11 +7,13 @@ package com.epam.aidial.evaluation.data.db.jooq.meta;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.Datasets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricDeclarationVersions;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricDeclarations;
+import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricSets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.RevalidationTasks;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.RunMetricSnapshots;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestCaseRunInputs;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestCases;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteMetricDefinitions;
+import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteMetricSets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteRuns;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteSchedules;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuites;
@@ -55,6 +57,11 @@ public class Meta extends SchemaImpl {
     public final MetricDeclarations METRIC_DECLARATIONS = MetricDeclarations.METRIC_DECLARATIONS;
 
     /**
+     * The table <code>meta.metric_sets</code>.
+     */
+    public final MetricSets METRIC_SETS = MetricSets.METRIC_SETS;
+
+    /**
      * The table <code>meta.revalidation_tasks</code>.
      */
     public final RevalidationTasks REVALIDATION_TASKS = RevalidationTasks.REVALIDATION_TASKS;
@@ -78,6 +85,11 @@ public class Meta extends SchemaImpl {
      * The table <code>meta.test_suite_metric_definitions</code>.
      */
     public final TestSuiteMetricDefinitions TEST_SUITE_METRIC_DEFINITIONS = TestSuiteMetricDefinitions.TEST_SUITE_METRIC_DEFINITIONS;
+
+    /**
+     * The table <code>meta.test_suite_metric_sets</code>.
+     */
+    public final TestSuiteMetricSets TEST_SUITE_METRIC_SETS = TestSuiteMetricSets.TEST_SUITE_METRIC_SETS;
 
     /**
      * The table <code>meta.test_suite_runs</code>.
@@ -120,11 +132,13 @@ public class Meta extends SchemaImpl {
             Datasets.DATASETS,
             MetricDeclarationVersions.METRIC_DECLARATION_VERSIONS,
             MetricDeclarations.METRIC_DECLARATIONS,
+            MetricSets.METRIC_SETS,
             RevalidationTasks.REVALIDATION_TASKS,
             RunMetricSnapshots.RUN_METRIC_SNAPSHOTS,
             TestCaseRunInputs.TEST_CASE_RUN_INPUTS,
             TestCases.TEST_CASES,
             TestSuiteMetricDefinitions.TEST_SUITE_METRIC_DEFINITIONS,
+            TestSuiteMetricSets.TEST_SUITE_METRIC_SETS,
             TestSuiteRuns.TEST_SUITE_RUNS,
             TestSuiteSchedules.TEST_SUITE_SCHEDULES,
             TestSuites.TEST_SUITES

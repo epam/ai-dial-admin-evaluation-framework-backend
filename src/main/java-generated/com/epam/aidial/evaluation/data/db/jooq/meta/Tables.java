@@ -7,11 +7,13 @@ package com.epam.aidial.evaluation.data.db.jooq.meta;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.Datasets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricDeclarationVersions;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricDeclarations;
+import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricSets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.RevalidationTasks;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.RunMetricSnapshots;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestCaseRunInputs;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestCases;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteMetricDefinitions;
+import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteMetricSets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteRuns;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteSchedules;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuites;
@@ -39,6 +41,11 @@ public class Tables {
     public static final MetricDeclarations METRIC_DECLARATIONS = MetricDeclarations.METRIC_DECLARATIONS;
 
     /**
+     * The table <code>meta.metric_sets</code>.
+     */
+    public static final MetricSets METRIC_SETS = MetricSets.METRIC_SETS;
+
+    /**
      * The table <code>meta.revalidation_tasks</code>.
      */
     public static final RevalidationTasks REVALIDATION_TASKS = RevalidationTasks.REVALIDATION_TASKS;
@@ -62,6 +69,11 @@ public class Tables {
      * The table <code>meta.test_suite_metric_definitions</code>.
      */
     public static final TestSuiteMetricDefinitions TEST_SUITE_METRIC_DEFINITIONS = TestSuiteMetricDefinitions.TEST_SUITE_METRIC_DEFINITIONS;
+
+    /**
+     * The table <code>meta.test_suite_metric_sets</code>.
+     */
+    public static final TestSuiteMetricSets TEST_SUITE_METRIC_SETS = TestSuiteMetricSets.TEST_SUITE_METRIC_SETS;
 
     /**
      * The table <code>meta.test_suite_runs</code>.

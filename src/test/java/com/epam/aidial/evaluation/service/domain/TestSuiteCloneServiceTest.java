@@ -3,7 +3,6 @@ package com.epam.aidial.evaluation.service.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -15,12 +14,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.epam.aidial.evaluation.configuration.properties.validation.RevalidationProperties;
-import com.epam.aidial.evaluation.data.db.model.Dataset;
 import com.epam.aidial.evaluation.data.db.model.TestSuite;
-import com.epam.aidial.evaluation.data.db.model.TestSuiteMetricDefinition;
 import com.epam.aidial.evaluation.data.db.repository.DatasetRepository;
-import com.epam.aidial.evaluation.data.db.repository.TestSuiteMetricDefinitionRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteRepository;
 import com.epam.aidial.evaluation.runner.dto.FieldDefinitionDto;
 import com.epam.aidial.evaluation.runner.dto.TestSuiteCloneRequestDto;
@@ -62,10 +57,7 @@ class TestSuiteCloneServiceTest {
     private TestSuiteRepository testSuiteRepository;
 
     @Mock
-    private TestSuiteMetricDefinitionRepository tsmdRepository;
-
-    @Mock
-    private TestSuiteMetricDefinitionService tsmdService;
+    private MetricSetCloneService metricSetCloneService;
 
     @Mock
     private DatasetRepository datasetRepository;
@@ -89,9 +81,6 @@ class TestSuiteCloneServiceTest {
     private AuthorResolver authorResolver;
 
     @Mock
-    private RevalidationProperties revalidationProperties;
-
-    @Mock
     private PlatformTransactionManager metaTransactionManager;
 
     @Mock
@@ -101,10 +90,10 @@ class TestSuiteCloneServiceTest {
     private ValidationWarningsSerializer warningsSerializer;
 
     @Mock
-    private ResponseColumnUnionResolver responseColumnUnionResolver;
-
-    @Mock
     private TestSuiteRequestValidator testSuiteRequestValidator;
+
+    private static final MetricSetCloneService.SuiteCloneSets NO_SETS =
+            new MetricSetCloneService.SuiteCloneSets(List.of(), null);
 
     private TestSuiteCloneService service;
     private final Clock clock = Clock.fixed(Instant.ofEpochMilli(1_000_000L), ZoneOffset.UTC);
@@ -117,12 +106,15 @@ class TestSuiteCloneServiceTest {
     void setUp() {
         TransactionStatus txStatus = mock(TransactionStatus.class);
         lenient().when(metaTransactionManager.getTransaction(any())).thenReturn(txStatus);
-        lenient().when(revalidationProperties.getBatchSize()).thenReturn(10);
+        lenient().when(metricSetCloneService.planSuiteClone(any(), any())).thenReturn(NO_SETS);
+        lenient().when(metricSetCloneService.namesOf(any())).thenReturn(Set.of());
+        lenient()
+                .when(metricSetCloneService.applySuiteClone(any(), any(), any(), any(), any()))
+                .thenReturn(List.of());
 
         service = new TestSuiteCloneService(
                 testSuiteRepository,
-                tsmdRepository,
-                tsmdService,
+                metricSetCloneService,
                 datasetRepository,
                 datasetCloneService,
                 fileService,
@@ -130,12 +122,10 @@ class TestSuiteCloneServiceTest {
                 suiteValidationService,
                 datasetSchemaProvider,
                 authorResolver,
-                revalidationProperties,
                 metaTransactionManager,
                 clock,
                 endpointSchemaRefResolver,
                 warningsSerializer,
-                responseColumnUnionResolver,
                 testSuiteRequestValidator);
     }
 
@@ -281,110 +271,6 @@ class TestSuiteCloneServiceTest {
     }
 
     // -----------------------------------------------------------------------
-    // (e) TSMD cloning loop rewrites file refs in non-null fields; null stays null
-    // -----------------------------------------------------------------------
-
-    @Test
-    @DisplayName("(e) TSMD cloning rewrites file refs in non-null configBindings, leaves null inputBindings null")
-    void clone_tsmdLoop_rewritesNonNullBindings_andLeavesNullBindingsNull() {
-        TestSuite source = buildSource();
-        UUID newId = UUID.randomUUID();
-        TestSuite newEntity = buildNewEntityWithId(source, newId);
-
-        String srcPrefix = "@ef/suites/" + sourceId + "/";
-        String tgtPrefix = "@ef/suites/" + newId + "/";
-
-        TestSuiteMetricDefinition tsmdWithRef = TestSuiteMetricDefinition.builder()
-                .id(UUID.randomUUID())
-                .testSuiteId(sourceId)
-                .metricDeclarationId(UUID.randomUUID())
-                .metricDeclarationVersionId(UUID.randomUUID())
-                .name("M1")
-                .configBindings("[{\"value\":\"" + srcPrefix + "cfg.json\"}]")
-                .inputBindings(null)
-                .enabled(true)
-                .valid(true)
-                .validationWarnings("[]")
-                .build();
-
-        when(testSuiteRepository.findById(sourceId)).thenReturn(Optional.of(source));
-        when(authorResolver.getCreatedBy(any())).thenReturn("user");
-        when(testSuiteMapper.toCloneEntity(any(), any(), any(), any())).thenReturn(newEntity);
-        when(fileService.copyFilesBetweenSuites(any(), any())).thenReturn(List.of());
-        setUpValidationChain(newEntity);
-        // First call returns the TSMD, second call returns empty to terminate loop
-        when(tsmdRepository.findBatchByTestSuiteId(eq(sourceId), eq(0), anyInt()))
-                .thenReturn(List.of(tsmdWithRef));
-        when(tsmdRepository.findBatchByTestSuiteId(eq(sourceId), eq(1), anyInt()))
-                .thenReturn(List.of());
-        when(testSuiteMapper.toDto(newEntity))
-                .thenReturn(TestSuiteResponseDto.builder().build());
-
-        service.clone(sourceId, cloneRequestWithNameOnly(), null);
-
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<TestSuiteMetricDefinition>> tsmdCaptor = ArgumentCaptor.forClass(List.class);
-        verify(tsmdRepository).batchInsert(tsmdCaptor.capture(), anyLong());
-
-        List<TestSuiteMetricDefinition> inserted = tsmdCaptor.getValue();
-        assertThat(inserted).hasSize(1);
-        TestSuiteMetricDefinition cloned = inserted.get(0);
-        // configBindings rewritten
-        assertThat(cloned.getConfigBindings()).contains(tgtPrefix);
-        assertThat(cloned.getConfigBindings()).doesNotContain(srcPrefix);
-        // inputBindings was null → stays null
-        assertThat(cloned.getInputBindings()).isNull();
-        // new UUID assigned
-        assertThat(cloned.getId()).isNotEqualTo(tsmdWithRef.getId());
-        // linked to new suite
-        assertThat(cloned.getTestSuiteId()).isEqualTo(newId);
-    }
-
-    // -----------------------------------------------------------------------
-    // (e2) TSMD cloning loop copies the condition (JSONata gating expression) verbatim
-    // -----------------------------------------------------------------------
-
-    @Test
-    @DisplayName("(e2) TSMD cloning copies the condition (JSONata gating expression) verbatim")
-    void clone_tsmdLoop_copiesCondition() {
-        TestSuite source = buildSource();
-        UUID newId = UUID.randomUUID();
-        TestSuite newEntity = buildNewEntityWithId(source, newId);
-
-        String conditionExpr = "$data.turn.index = 0";
-        TestSuiteMetricDefinition tsmdWithCondition = TestSuiteMetricDefinition.builder()
-                .id(UUID.randomUUID())
-                .testSuiteId(sourceId)
-                .metricDeclarationId(UUID.randomUUID())
-                .metricDeclarationVersionId(UUID.randomUUID())
-                .name("M1")
-                .condition(conditionExpr)
-                .enabled(true)
-                .valid(true)
-                .validationWarnings("[]")
-                .build();
-
-        when(testSuiteRepository.findById(sourceId)).thenReturn(Optional.of(source));
-        when(authorResolver.getCreatedBy(any())).thenReturn("user");
-        when(testSuiteMapper.toCloneEntity(any(), any(), any(), any())).thenReturn(newEntity);
-        when(fileService.copyFilesBetweenSuites(any(), any())).thenReturn(List.of());
-        setUpValidationChain(newEntity);
-        when(tsmdRepository.findBatchByTestSuiteId(eq(sourceId), eq(0), anyInt()))
-                .thenReturn(List.of(tsmdWithCondition));
-        when(tsmdRepository.findBatchByTestSuiteId(eq(sourceId), eq(1), anyInt()))
-                .thenReturn(List.of());
-        when(testSuiteMapper.toDto(newEntity))
-                .thenReturn(TestSuiteResponseDto.builder().build());
-
-        service.clone(sourceId, cloneRequestWithNameOnly(), null);
-
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<TestSuiteMetricDefinition>> tsmdCaptor = ArgumentCaptor.forClass(List.class);
-        verify(tsmdRepository).batchInsert(tsmdCaptor.capture(), anyLong());
-        assertThat(tsmdCaptor.getValue().get(0).getCondition()).isEqualTo(conditionExpr);
-    }
-
-    // -----------------------------------------------------------------------
     // (f) Unbound source (datasetId == null) → validates against empty schema, no NPE
     // -----------------------------------------------------------------------
 
@@ -419,8 +305,7 @@ class TestSuiteCloneServiceTest {
                         .build());
         when(suiteValidationService.withScoreReferences(any(), any(), any())).thenAnswer(inv -> inv.getArgument(0));
         when(warningsSerializer.serializeWarnings(anyList())).thenReturn("[]");
-        when(tsmdRepository.findBatchByTestSuiteId(any(), anyInt(), anyInt())).thenReturn(List.of());
-        when(testSuiteMapper.toDto(newEntity))
+        when(testSuiteMapper.toDto(eq(newEntity), anyList()))
                 .thenReturn(TestSuiteResponseDto.builder().build());
 
         TestSuiteUpdateResultDto result = service.clone(sourceId, cloneRequestWithNameOnly(), null);
@@ -433,14 +318,15 @@ class TestSuiteCloneServiceTest {
     }
 
     @Test
-    @DisplayName("(f2) pre-insert validation receives the source suite's metric definition names")
-    void clone_validatesAgainstSourceMetricNames() {
+    @DisplayName("(f2) pre-insert validation receives the metric names of the planned Metric Sets")
+    void clone_validatesAgainstPlannedMetricNames() {
         TestSuite source = buildSource();
         source.setDatasetId(null);
         UUID newId = UUID.randomUUID();
         TestSuite newEntity = buildNewEntityWithId(source, newId);
         newEntity.setDatasetId(null);
-        Set<String> sourceNames = Set.of("accuracy", "f1");
+        Set<String> plannedNames = Set.of("accuracy", "f1");
+        MetricSetCloneService.SuiteCloneSets plan = new MetricSetCloneService.SuiteCloneSets(List.of(), null);
 
         when(testSuiteRepository.findById(sourceId)).thenReturn(Optional.of(source));
         when(authorResolver.getCreatedBy(any())).thenReturn("user");
@@ -460,184 +346,43 @@ class TestSuiteCloneServiceTest {
                         .build());
         when(suiteValidationService.withScoreReferences(any(), any(), any())).thenAnswer(inv -> inv.getArgument(0));
         when(warningsSerializer.serializeWarnings(anyList())).thenReturn("[]");
-        when(tsmdService.findNamesByTestSuiteId(sourceId)).thenReturn(sourceNames);
-        when(tsmdRepository.findBatchByTestSuiteId(any(), anyInt(), anyInt())).thenReturn(List.of());
-        when(testSuiteMapper.toDto(newEntity))
+        when(metricSetCloneService.planSuiteClone(sourceId, null)).thenReturn(plan);
+        when(metricSetCloneService.namesOf(plan)).thenReturn(plannedNames);
+        when(testSuiteMapper.toDto(eq(newEntity), anyList()))
                 .thenReturn(TestSuiteResponseDto.builder().build());
 
         service.clone(sourceId, cloneRequestWithNameOnly(), null);
 
-        verify(suiteValidationService).withScoreReferences(any(), eq(newEntity), eq(sourceNames));
+        verify(suiteValidationService).withScoreReferences(any(), eq(newEntity), eq(plannedNames));
     }
-
-    // -----------------------------------------------------------------------
-    // (g) Vanilla clone (no override) copies source TSMD validity verbatim, no recompute
-    // -----------------------------------------------------------------------
 
     @Test
-    @DisplayName("(g) vanilla clone copies source TSMD valid/warnings verbatim and never recomputes")
-    void clone_vanilla_copiesTsmdValidityVerbatim_andDoesNotRevalidate() {
+    @DisplayName("(f3) the metricSetIds override is forwarded to the plan and the attached ids reach the response")
+    void clone_forwardsMetricSetIdsOverride_andReturnsAttachedSetIds() {
         TestSuite source = buildSource();
-        UUID newId = UUID.randomUUID();
-        TestSuite newEntity = buildNewEntityWithId(source, newId);
+        TestSuite newEntity = buildNewEntity(source);
+        UUID overrideSet = UUID.randomUUID();
+        MetricSetCloneService.SuiteCloneSets plan =
+                new MetricSetCloneService.SuiteCloneSets(List.of(overrideSet), null);
+        TestSuiteResponseDto expected =
+                TestSuiteResponseDto.builder().id(newEntity.getId()).build();
+        setUpSuccessfulClone(source, newEntity, expected);
+        when(metricSetCloneService.planSuiteClone(sourceId, List.of(overrideSet)))
+                .thenReturn(plan);
+        when(metricSetCloneService.applySuiteClone(eq(plan), eq(newEntity.getId()), any(), any(), any()))
+                .thenReturn(List.of(overrideSet));
+        when(testSuiteMapper.toDto(newEntity, List.of(overrideSet))).thenReturn(expected);
 
-        TestSuiteMetricDefinition validTsmd = TestSuiteMetricDefinition.builder()
-                .id(UUID.randomUUID())
-                .testSuiteId(sourceId)
-                .metricDeclarationId(UUID.randomUUID())
-                .metricDeclarationVersionId(UUID.randomUUID())
-                .name("valid")
-                .enabled(true)
-                .valid(true)
-                .validationWarnings("[]")
-                .build();
-        TestSuiteMetricDefinition invalidTsmd = TestSuiteMetricDefinition.builder()
-                .id(UUID.randomUUID())
-                .testSuiteId(sourceId)
-                .metricDeclarationId(UUID.randomUUID())
-                .metricDeclarationVersionId(UUID.randomUUID())
-                .name("invalid")
-                .enabled(true)
-                .valid(false)
-                .validationWarnings("[{\"code\":\"REQUIRED\"}]")
-                .build();
+        TestSuiteUpdateResultDto result = service.clone(
+                sourceId,
+                TestSuiteCloneRequestDto.builder()
+                        .name(cloneName)
+                        .metricSetIds(List.of(overrideSet))
+                        .build(),
+                null);
 
-        when(testSuiteRepository.findById(sourceId)).thenReturn(Optional.of(source));
-        when(authorResolver.getCreatedBy(any())).thenReturn("user");
-        when(testSuiteMapper.toCloneEntity(any(), any(), any(), any())).thenReturn(newEntity);
-        when(fileService.copyFilesBetweenSuites(any(), any())).thenReturn(List.of());
-        setUpValidationChain(newEntity);
-        when(tsmdRepository.findBatchByTestSuiteId(eq(sourceId), eq(0), anyInt()))
-                .thenReturn(List.of(validTsmd, invalidTsmd));
-        when(tsmdRepository.findBatchByTestSuiteId(eq(sourceId), eq(2), anyInt()))
-                .thenReturn(List.of());
-        when(testSuiteMapper.toDto(newEntity))
-                .thenReturn(TestSuiteResponseDto.builder().build());
-
-        service.clone(sourceId, cloneRequestWithNameOnly(), null);
-
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<TestSuiteMetricDefinition>> tsmdCaptor = ArgumentCaptor.forClass(List.class);
-        verify(tsmdRepository).batchInsert(tsmdCaptor.capture(), anyLong());
-        List<TestSuiteMetricDefinition> inserted = tsmdCaptor.getValue();
-
-        TestSuiteMetricDefinition clonedValid = findByName(inserted, "valid");
-        assertThat(clonedValid.isValid()).isTrue();
-        assertThat(clonedValid.getValidationWarnings()).isEqualTo("[]");
-
-        TestSuiteMetricDefinition clonedInvalid = findByName(inserted, "invalid");
-        assertThat(clonedInvalid.isValid()).isFalse();
-        assertThat(clonedInvalid.getValidationWarnings()).isEqualTo("[{\"code\":\"REQUIRED\"}]");
-
-        // No override → no recompute
-        verify(tsmdService, never()).revalidateAllForSuite(any(), any(), any());
-    }
-
-    // -----------------------------------------------------------------------
-    // (h) datasetId override → recompute against the override dataset's schema
-    // -----------------------------------------------------------------------
-
-    @Test
-    @DisplayName("(h) datasetId override inserts placeholder-invalid TSMDs and recomputes against override schema")
-    void clone_datasetIdOverride_recomputesTsmdsAgainstOverrideSchema() {
-        UUID overrideDatasetId = UUID.randomUUID();
-        String overrideSchemaJson = "[{\"name\":\"col\",\"type\":\"STRING\"}]";
-
-        TestSuite source = buildSource();
-        UUID newId = UUID.randomUUID();
-        TestSuite newEntity = buildNewEntityWithId(source, newId);
-        newEntity.setDatasetId(overrideDatasetId);
-
-        TestSuiteMetricDefinition sourceTsmd = TestSuiteMetricDefinition.builder()
-                .id(UUID.randomUUID())
-                .testSuiteId(sourceId)
-                .metricDeclarationId(UUID.randomUUID())
-                .metricDeclarationVersionId(UUID.randomUUID())
-                .name("M1")
-                .enabled(true)
-                .valid(true)
-                .validationWarnings("[]")
-                .build();
-
-        when(testSuiteRepository.findById(sourceId)).thenReturn(Optional.of(source));
-        // Source dataset lookup at the top of clone() must be stubbed explicitly so strict stubbing
-        // does not flag the override-id findById stub when findById is also called for the source id.
-        when(datasetRepository.findById(sourceDatasetId)).thenReturn(Optional.empty());
-        when(datasetRepository.existsById(overrideDatasetId)).thenReturn(true);
-        when(datasetRepository.findById(overrideDatasetId))
-                .thenReturn(Optional.of(Dataset.builder()
-                        .id(overrideDatasetId)
-                        .testCaseSchema(overrideSchemaJson)
-                        .build()));
-        when(authorResolver.getCreatedBy(any())).thenReturn("user");
-        when(testSuiteMapper.toCloneEntity(any(), any(), any(), any())).thenReturn(newEntity);
-        when(fileService.copyFilesBetweenSuites(any(), any())).thenReturn(List.of());
-        setUpValidationChain(newEntity);
-        when(tsmdRepository.findBatchByTestSuiteId(eq(sourceId), eq(0), anyInt()))
-                .thenReturn(List.of(sourceTsmd));
-        when(tsmdRepository.findBatchByTestSuiteId(eq(sourceId), eq(1), anyInt()))
-                .thenReturn(List.of());
-        when(testSuiteMapper.toDto(newEntity))
-                .thenReturn(TestSuiteResponseDto.builder().build());
-        when(responseColumnUnionResolver.unionJson(newEntity)).thenReturn(newEntity.getResponseColumns());
-
-        TestSuiteCloneRequestDto dto = TestSuiteCloneRequestDto.builder()
-                .name(cloneName)
-                .datasetId(overrideDatasetId)
-                .build();
-        service.clone(sourceId, dto, null);
-
-        // Inserted with deterministic invalid placeholder; recompute will fix it up
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<TestSuiteMetricDefinition>> tsmdCaptor = ArgumentCaptor.forClass(List.class);
-        verify(tsmdRepository).batchInsert(tsmdCaptor.capture(), anyLong());
-        assertThat(tsmdCaptor.getValue().get(0).isValid()).isFalse();
-
-        // Recompute runs after inserts against the override dataset's schema + the suite's response columns
-        verify(tsmdService).revalidateAllForSuite(newId, overrideSchemaJson, newEntity.getResponseColumns());
-    }
-
-    // -----------------------------------------------------------------------
-    // (i) responseColumns override → recompute even without a datasetId override
-    // -----------------------------------------------------------------------
-
-    @Test
-    @DisplayName("(i) responseColumns override recomputes TSMDs against the inherited dataset schema")
-    void clone_responseColumnsOverride_recomputesTsmds() {
-        String inheritedSchemaJson = "[{\"name\":\"q\",\"type\":\"STRING\"}]";
-
-        TestSuite source = buildSource();
-        UUID newId = UUID.randomUUID();
-        TestSuite newEntity = buildNewEntityWithId(source, newId);
-
-        when(testSuiteRepository.findById(sourceId)).thenReturn(Optional.of(source));
-        // Source dataset resolves to a non-PRIVATE dataset, so no private-dataset auto-clone path
-        when(datasetRepository.findById(sourceDatasetId))
-                .thenReturn(Optional.of(Dataset.builder()
-                        .id(sourceDatasetId)
-                        .testCaseSchema(inheritedSchemaJson)
-                        .build()));
-        when(authorResolver.getCreatedBy(any())).thenReturn("user");
-        when(testSuiteMapper.toCloneEntity(any(), any(), any(), any())).thenReturn(newEntity);
-        when(fileService.copyFilesBetweenSuites(any(), any())).thenReturn(List.of());
-        setUpValidationChain(newEntity);
-        when(tsmdRepository.findBatchByTestSuiteId(any(), anyInt(), anyInt())).thenReturn(List.of());
-        when(testSuiteMapper.toDto(newEntity))
-                .thenReturn(TestSuiteResponseDto.builder().build());
-        when(responseColumnUnionResolver.unionJson(newEntity)).thenReturn(newEntity.getResponseColumns());
-
-        // Non-null responseColumns override triggers TSMD revalidation
-        TestSuiteCloneRequestDto dto = TestSuiteCloneRequestDto.builder()
-                .name(cloneName)
-                .responseColumns(List.of())
-                .build();
-        service.clone(sourceId, dto, null);
-
-        verify(tsmdService).revalidateAllForSuite(newId, inheritedSchemaJson, newEntity.getResponseColumns());
-    }
-
-    private static TestSuiteMetricDefinition findByName(List<TestSuiteMetricDefinition> tsmds, String name) {
-        return tsmds.stream().filter(t -> name.equals(t.getName())).findFirst().orElseThrow();
+        assertThat(result.getSuite()).isEqualTo(expected);
+        verify(metricSetCloneService).planSuiteClone(sourceId, List.of(overrideSet));
     }
 
     // -----------------------------------------------------------------------
@@ -729,8 +474,7 @@ class TestSuiteCloneServiceTest {
         when(testSuiteMapper.toCloneEntity(any(), any(), any(), any())).thenReturn(newEntity);
         when(fileService.copyFilesBetweenSuites(any(), any())).thenReturn(List.of());
         setUpValidationChain(newEntity);
-        when(tsmdRepository.findBatchByTestSuiteId(any(), anyInt(), anyInt())).thenReturn(List.of());
-        when(testSuiteMapper.toDto(newEntity)).thenReturn(responseDto);
+        when(testSuiteMapper.toDto(eq(newEntity), anyList())).thenReturn(responseDto);
     }
 
     private void setUpValidationChain(TestSuite entity) {

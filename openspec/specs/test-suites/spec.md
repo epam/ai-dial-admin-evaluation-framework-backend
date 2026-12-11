@@ -213,12 +213,12 @@ Suite PUT SHALL implement optimistic locking against the suite's own version, in
 | Update endpointRef triggers synchronous suite-level re-validation | client updates `endpointRef` schema on an existing suite | SHALL re-run synchronous suite-level validation (`SuiteValidationService`) against the referenced dataset's schema, update `isValid`/`validationWarnings`, and return HTTP 200 with the updated suite; SHALL NOT create a dataset-rooted `RevalidationTask` or return HTTP 202 |
 
 ### Requirement: Delete a TestSuite
-The service SHALL allow deleting a TestSuite by id. The deletion SHALL cascade to suite-owned meta children (TSMDs, runs and snapshots). If the referenced dataset is PRIVATE, it and its test cases SHALL be deleted in the same meta transaction. A PUBLIC dataset and its test cases SHALL be preserved; an unbound suite touches no dataset. Run-scoped analytics rows SHALL be excluded by tombstones, not physically cascade-deleted. The delete response SHALL NOT include a `deletedTestCases` count. Before the suite row is deleted (and its runs cascade via the meta-DB foreign key), the system SHALL write an analytics tombstone (see `run-analytics-deletion`) for every run owned by the suite, so those runs' analytics rows become excluded from reads the same as a run deleted individually via `DELETE /api/v1/test-suite-runs/{id}`.
+The service SHALL allow deleting a TestSuite by id. The deletion SHALL cascade to suite-owned meta children (runs and snapshots, the suite's Metric Set links and its PRIVATE Metric Set with that set's TSMDs); attached PUBLIC Metric Sets SHALL be preserved. If the referenced dataset is PRIVATE, it and its test cases SHALL be deleted in the same meta transaction. A PUBLIC dataset and its test cases SHALL be preserved; an unbound suite touches no dataset. Run-scoped analytics rows SHALL be excluded by tombstones, not physically cascade-deleted. The delete response SHALL NOT include a `deletedTestCases` count. Before the suite row is deleted (and its runs cascade via the meta-DB foreign key), the system SHALL write an analytics tombstone (see `run-analytics-deletion`) for every run owned by the suite, so those runs' analytics rows become excluded from reads the same as a run deleted individually via `DELETE /api/v1/test-suite-runs/{id}`.
 Status: **Implemented**
 
 #### Scenario: Existing id
 - **WHEN** client calls `DELETE /api/v1/test-suites/{id}` for an existing TestSuite
-- **THEN** system SHALL delete the suite and its owned children (TSMDs, runs); the response SHALL be HTTP 200 with `{"deleted": true}` and SHALL NOT carry `deletedTestCases`
+- **THEN** system SHALL delete the suite and its owned children (runs, its PRIVATE Metric Set and that set's TSMDs); the response SHALL be HTTP 200 with `{"deleted": true}` and SHALL NOT carry `deletedTestCases`
 
 #### Scenario: Deleting a PUBLIC-bound suite preserves dataset test cases
 - **WHEN** system deletes a TestSuite bound to a PUBLIC dataset
@@ -972,15 +972,35 @@ Status: **Implemented**
 - **WHEN** a ROUTE suite's `routesRef.name` is changed without changing its `requestTemplate.urlTemplate`
 - **THEN** the path DIAL Core receives for a run or try-it-out of that suite SHALL be unchanged
 
+### Requirement: Suite metric set attachment and score resolution
+A suite SHALL expose `metricSetIds` in `TestSuiteResponseDto` (attached set ids, possibly empty). `metric::<name>::<field>` references in `overallScore` and `testCaseOverallScore` SHALL resolve against the union of metric names of the attached sets; unresolved references SHALL remain `UNRESOLVED_REFERENCE` warnings that make the suite invalid. A run SHALL execute the enabled and valid metrics of all attached sets. Deleting a suite SHALL remove its link rows and its PRIVATE sets in the same transaction and SHALL leave PUBLIC sets untouched. Attachment is managed through `PUT /api/v1/test-suites/{id}/metric-sets` (see `metric-sets`).
+Status: **Implemented**
+
+#### Scenario: Score resolves across sets
+- **WHEN** a suite's overall score references metrics defined in two different attached sets
+- **THEN** both references SHALL resolve and the suite SHALL have no unresolved-reference warning
+
+#### Scenario: Detached set leaves dangling reference
+- **WHEN** a set containing a referenced metric is detached from the suite
+- **THEN** the suite SHALL carry an `UNRESOLVED_REFERENCE` warning
+
+#### Scenario: Delete suite
+- **WHEN** a suite with one PRIVATE and one PUBLIC attached set is deleted
+- **THEN** the PRIVATE set and its metrics SHALL be deleted and the PUBLIC set SHALL remain
+
+#### Scenario: Run executes metrics from all sets
+- **WHEN** a run is created on a suite with two attached sets
+- **THEN** the computation SHALL include the enabled and valid metrics of both sets
+
 ### Requirement: Score metric reference validation
-Suite configuration validation SHALL check the metric references in `overallScore` and `testCaseOverallScore` against the names of the suite's metric definitions (exact, case-sensitive; disabled and invalid definitions count as present). Findings SHALL be reported as suite `validationWarnings` and SHALL make `isValid = false`; they SHALL NOT cause HTTP 400.
+Suite configuration validation SHALL check the metric references in `overallScore` and `testCaseOverallScore` against the names of the metric definitions of the Metric Sets attached to the suite (the union; exact, case-sensitive; disabled and invalid definitions count as present). Findings SHALL be reported as suite `validationWarnings` and SHALL make `isValid = false`; they SHALL NOT cause HTTP 400.
 
 - `weighted_mean`: every `weights[i].metricName` without a matching definition SHALL produce an `UNRESOLVED_REFERENCE` warning with `fieldName` = the metric name and `path` = `$.<overallScore|testCaseOverallScore>.weights[i].metricName`.
 - `custom_function` in `overallScore`: the only supported shape is an expression with exactly one select item whose expression is `roc_auc(field, field)`. Each argument whose name starts with `metric::` names the TSMD as the text after `metric::` up to the last `::` (or the whole remainder when there is no further `::`); a TSMD name without a matching definition SHALL produce an `UNRESOLVED_REFERENCE` warning with `fieldName` = that name and `path` = `$.overallScore.expression.select[0].expr.args[i].name`. Other arguments (e.g. `data::`, `metricInfo::`) and the filter SHALL be ignored.
 - Any other `custom_function` expression, and a stored `overallScore` that cannot be read as a score definition, SHALL produce one `UNSUPPORTED_SCORE_FUNCTION` warning with `path` = `$.overallScore.expression`. Validation SHALL NOT fail because of score content.
 - `mean`, absent definitions, a (legacy) `custom_function` stored in `testCaseOverallScore`, and a stored `testCaseOverallScore` that cannot be read SHALL produce no warnings.
 
-Score-reference warnings are those whose `path` starts with `$.overallScore.` or `$.testCaseOverallScore.`. They SHALL be recomputed whenever suite validation runs (create, update, clone, dataset revalidation) and on metric definition create/update/delete (see `test-suite-metric-definitions`). On clone they SHALL be computed against the metric definition names the clone receives (the source suite's names).
+Score-reference warnings are those whose `path` starts with `$.overallScore.` or `$.testCaseOverallScore.`. They SHALL be recomputed whenever suite validation runs (create, update, clone, dataset revalidation) and on metric definition create/update/delete (see `test-suite-metric-definitions`). On clone they SHALL be computed against the metric definition names of the Metric Sets the clone is attached to.
 
 Status: **Implemented**
 
@@ -1046,6 +1066,8 @@ Status: **Implemented**
 - Now captured into `SuiteSnapshotDto.testCaseOverallScore` by `SuiteSnapshotBuilder` at run-start (see `suite-run-snapshot`); `TestSuiteEvaluationJob.buildMetricEvaluationContext` resolves the fallback once, per run, before Phase 2 starts: `snapshot.getTestCaseOverallScore() != null ? ... : snapshot.getOverallScore()`. Phase 3's `MetricScoreComputationContext` always uses `snapshot.getOverallScore()` directly — the fallback is a Phase-2-only concern (see `eval-summary-scoring`).
 - Fixed-path request-model validation: `SuiteValidationService.validateFixedPathRequestModel` delegates to `RequestModelValidator` (`evaluation-runner-core`, `com.epam.aidial.evaluation.runner.service`) for requests whose `endpointRef.relativeUrlPattern` is exactly `ModelSelectingEndpointPaths.OPENAI_RESPONSES` or `ANTHROPIC_MESSAGES` and whose body is a plain `JsonRequestBodyDto.content`; failures become `ValidationWarningCode.REQUEST_BODY_VALIDATION_ERROR` warnings. `jsonataContent` bodies are deferred to the run-time check in `TurnLoopExecutor` (see `request-template`).
 - Validator: `service.domain.ScoreReferenceValidator`; wired into `SuiteValidationService` (clone passes the source suite's metric names).
+
+- Metric Set attachment: `TestSuiteController.replaceMetricSets` / `detachMetricSet` → `TestSuiteService` → `MetricSetService.replaceAttachedPublicSets` / `MetricSetCloneService.detach`; `TestSuiteResponseDto.metricSetIds` is filled from `MetricSetQueryService` (see the `metric-sets` spec).
 
 ## Open Questions / TODO
 - Add explicit validation rules for `name`/`description` in DTOs (current behavior depends on DTO constraints).

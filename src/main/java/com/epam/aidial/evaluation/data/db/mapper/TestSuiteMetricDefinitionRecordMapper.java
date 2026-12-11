@@ -14,7 +14,7 @@ public class TestSuiteMetricDefinitionRecordMapper {
     public TestSuiteMetricDefinition map(TestSuiteMetricDefinitionsRecord r) {
         return TestSuiteMetricDefinition.builder()
                 .id(UUID.fromString(r.getId()))
-                .testSuiteId(UUID.fromString(r.getTestSuiteId()))
+                .metricSetId(UUID.fromString(r.getMetricSetId()))
                 .metricDeclarationId(UUID.fromString(r.getMetricDeclarationId()))
                 .metricDeclarationVersionId(UUID.fromString(r.getMetricDeclarationVersionId()))
                 .name(r.getName())

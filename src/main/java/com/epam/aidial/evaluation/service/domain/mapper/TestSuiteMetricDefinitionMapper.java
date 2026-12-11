@@ -36,6 +36,7 @@ public class TestSuiteMetricDefinitionMapper {
         return TestSuiteMetricDefinitionResponseDto.builder()
                 .id(entity.getId())
                 .testSuiteId(entity.getTestSuiteId())
+                .metricSetId(entity.getMetricSetId())
                 .metricDeclarationId(entity.getMetricDeclarationId())
                 .metricDeclarationVersionId(entity.getMetricDeclarationVersionId())
                 .name(entity.getName())
@@ -67,6 +68,15 @@ public class TestSuiteMetricDefinitionMapper {
                 .build();
     }
 
+    /** Builds an entity owned by the given Metric Set (no suite context). */
+    public TestSuiteMetricDefinition toEntityForSet(TestSuiteMetricDefinitionRequestDto dto, UUID metricSetId) {
+        final TestSuiteMetricDefinition entity = toEntity(dto, null);
+        if (entity != null) {
+            entity.setMetricSetId(metricSetId);
+        }
+        return entity;
+    }
+
     public AggregatedMetricDefinitionResponseDto toAggregatedDto(AggregatedMetricDefinition entity) {
         if (entity == null) {
             return null;
@@ -96,6 +106,7 @@ public class TestSuiteMetricDefinitionMapper {
         return AggregatedMetricDefinitionResponseDto.builder()
                 .id(entity.getId())
                 .testSuiteId(entity.getTestSuiteId())
+                .metricSetId(entity.getMetricSetId())
                 .metricDeclarationId(entity.getMetricDeclarationId())
                 .metricDeclarationVersionId(entity.getMetricDeclarationVersionId())
                 .name(entity.getName())

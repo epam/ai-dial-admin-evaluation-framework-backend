@@ -109,7 +109,13 @@ class TestSuiteServiceTest {
     private TestSuiteRequestValidator testSuiteRequestValidator;
 
     @Mock
-    private ResponseColumnUnionResolver responseColumnUnionResolver;
+    private MetricSetService metricSetService;
+
+    @Mock
+    private MetricSetQueryService metricSetQueryService;
+
+    @Mock
+    private MetricSetCloneService metricSetCloneService;
 
     private TestSuiteService service;
 
@@ -128,6 +134,9 @@ class TestSuiteServiceTest {
                 datasetSchemaProvider,
                 runnableTestCaseSelector,
                 testSuiteMetricDefinitionService,
+                metricSetService,
+                metricSetQueryService,
+                metricSetCloneService,
                 fileService,
                 clock,
                 mock(TestSuiteRunService.class),
@@ -137,8 +146,7 @@ class TestSuiteServiceTest {
                 filterParser,
                 warningsSerializer,
                 objectMapper,
-                testSuiteRequestValidator,
-                responseColumnUnionResolver);
+                testSuiteRequestValidator);
     }
 
     @Test

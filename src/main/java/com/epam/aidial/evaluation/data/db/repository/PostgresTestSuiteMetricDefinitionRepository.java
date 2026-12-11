@@ -3,6 +3,7 @@ package com.epam.aidial.evaluation.data.db.repository;
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.METRIC_DECLARATIONS;
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.METRIC_DECLARATION_VERSIONS;
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.TEST_SUITE_METRIC_DEFINITIONS;
+import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.TEST_SUITE_METRIC_SETS;
 
 import com.epam.aidial.evaluation.data.db.mapper.AggregatedMetricDefinitionRowMapper;
 import com.epam.aidial.evaluation.data.db.mapper.TestSuiteMetricDefinitionRecordMapper;
@@ -21,8 +22,11 @@ import com.epam.aidial.evaluation.runner.config.logging.LogExecution;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -34,6 +38,7 @@ import org.jooq.JSONB;
 import org.jooq.Query;
 import org.jooq.Record;
 import org.jooq.SortField;
+import org.jooq.impl.DSL;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
@@ -67,8 +72,8 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
         dsl.insertInto(TEST_SUITE_METRIC_DEFINITIONS)
                 .set(TEST_SUITE_METRIC_DEFINITIONS.ID, entity.getId().toString())
                 .set(
-                        TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID,
-                        entity.getTestSuiteId().toString())
+                        TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID,
+                        entity.getMetricSetId().toString())
                 .set(
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID,
                         entity.getMetricDeclarationId().toString())
@@ -93,7 +98,7 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
     public Optional<TestSuiteMetricDefinition> findById(UUID id) {
         return dsl.select(
                         TEST_SUITE_METRIC_DEFINITIONS.ID,
-                        TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID,
+                        TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_VERSION_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.NAME,
@@ -117,7 +122,32 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
     public Optional<TestSuiteMetricDefinition> findByIdAndTestSuiteId(UUID id, UUID testSuiteId) {
         return dsl.select(
                         TEST_SUITE_METRIC_DEFINITIONS.ID,
-                        TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID,
+                        TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID,
+                        TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID,
+                        TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_VERSION_ID,
+                        TEST_SUITE_METRIC_DEFINITIONS.NAME,
+                        TEST_SUITE_METRIC_DEFINITIONS.CONFIG_BINDINGS,
+                        TEST_SUITE_METRIC_DEFINITIONS.INPUT_BINDINGS,
+                        TEST_SUITE_METRIC_DEFINITIONS.IS_ENABLED,
+                        TEST_SUITE_METRIC_DEFINITIONS.CONDITION,
+                        TEST_SUITE_METRIC_DEFINITIONS.IS_VALID,
+                        TEST_SUITE_METRIC_DEFINITIONS.VALIDATION_WARNINGS,
+                        TEST_SUITE_METRIC_DEFINITIONS.CREATED_AT_MS,
+                        TEST_SUITE_METRIC_DEFINITIONS.UPDATED_AT_MS,
+                        METRIC_DECLARATIONS.NAME.as("metric_declaration_name"))
+                .from(TEST_SUITE_METRIC_DEFINITIONS)
+                .join(METRIC_DECLARATIONS)
+                .on(TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID.eq(METRIC_DECLARATIONS.ID))
+                .where(TEST_SUITE_METRIC_DEFINITIONS.ID.eq(id.toString()).and(suiteScope(testSuiteId)))
+                .fetchOptional(this::mapWithDeclarationName)
+                .map(tsmd -> withTestSuiteId(tsmd, testSuiteId));
+    }
+
+    @Override
+    public Optional<TestSuiteMetricDefinition> findByIdAndMetricSetId(UUID id, UUID metricSetId) {
+        return dsl.select(
+                        TEST_SUITE_METRIC_DEFINITIONS.ID,
+                        TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_VERSION_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.NAME,
@@ -136,7 +166,7 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
                 .where(TEST_SUITE_METRIC_DEFINITIONS
                         .ID
                         .eq(id.toString())
-                        .and(TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID.eq(testSuiteId.toString())))
+                        .and(TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID.eq(metricSetId.toString())))
                 .fetchOptional(this::mapWithDeclarationName);
     }
 
@@ -144,7 +174,7 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
     public Optional<AggregatedMetricDefinition> findAggregatedByIdAndTestSuiteId(UUID id, UUID testSuiteId) {
         try (ResultSet rs = dsl.select(
                         TEST_SUITE_METRIC_DEFINITIONS.ID,
-                        TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID,
+                        TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_VERSION_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.NAME,
@@ -172,13 +202,10 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
                 .on(TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID.eq(METRIC_DECLARATIONS.ID))
                 .join(METRIC_DECLARATION_VERSIONS)
                 .on(TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_VERSION_ID.eq(METRIC_DECLARATION_VERSIONS.ID))
-                .where(TEST_SUITE_METRIC_DEFINITIONS
-                        .ID
-                        .eq(id.toString())
-                        .and(TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID.eq(testSuiteId.toString())))
+                .where(TEST_SUITE_METRIC_DEFINITIONS.ID.eq(id.toString()).and(suiteScope(testSuiteId)))
                 .fetchResultSet()) {
             if (rs.next()) {
-                return Optional.of(aggregatedRowMapper.mapRow(rs, 0));
+                return Optional.of(withTestSuiteId(aggregatedRowMapper.mapRow(rs, 0), testSuiteId));
             }
             return Optional.empty();
         } catch (SQLException ex) {
@@ -188,16 +215,16 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
 
     @Override
     public List<AggregatedMetricDefinition> findAllAggregatedByTestSuiteId(UUID testSuiteId) {
-        return fetchAggregated(TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID.eq(testSuiteId.toString()));
+        return fetchAggregated(suiteScope(testSuiteId), testSuiteId);
     }
 
     @Override
     public List<AggregatedMetricDefinition> findAllEnabledAndValidAggregatedByTestSuiteId(UUID testSuiteId) {
-        return fetchAggregated(TEST_SUITE_METRIC_DEFINITIONS
-                .TEST_SUITE_ID
-                .eq(testSuiteId.toString())
-                .and(TEST_SUITE_METRIC_DEFINITIONS.IS_ENABLED.isTrue())
-                .and(TEST_SUITE_METRIC_DEFINITIONS.IS_VALID.isTrue()));
+        return fetchAggregated(
+                suiteScope(testSuiteId)
+                        .and(TEST_SUITE_METRIC_DEFINITIONS.IS_ENABLED.isTrue())
+                        .and(TEST_SUITE_METRIC_DEFINITIONS.IS_VALID.isTrue()),
+                testSuiteId);
     }
 
     @Override
@@ -216,23 +243,43 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
     @Override
     public Page<TestSuiteMetricDefinition> findAll(
             UUID testSuiteId, PageRequest pageRequest, List<FilterCondition> filters, boolean includeTotalCount) {
+        return findPage(suiteScope(testSuiteId), testSuiteId, pageRequest, filters, includeTotalCount);
+    }
+
+    @Override
+    public Page<TestSuiteMetricDefinition> findAllByMetricSetId(
+            UUID metricSetId, PageRequest pageRequest, List<FilterCondition> filters, boolean includeTotalCount) {
+        return findPage(
+                TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID.eq(metricSetId.toString()),
+                null,
+                pageRequest,
+                filters,
+                includeTotalCount);
+    }
+
+    private Page<TestSuiteMetricDefinition> findPage(
+            Condition scope,
+            UUID testSuiteId,
+            PageRequest pageRequest,
+            List<FilterCondition> filters,
+            boolean includeTotalCount) {
         if (pageRequest == null) {
             throw new IllegalArgumentException("pageRequest must not be null");
         }
 
         Condition filterCondition = whereBuilder.build(filters, FilterWhitelists.METRIC_DEFINITIONS);
-        Condition baseCondition = TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID.eq(testSuiteId.toString());
-        Condition combined = baseCondition.and(filterCondition);
+        Condition combined = scope.and(filterCondition);
 
-        long totalCount = includeTotalCount ? countWithJoin(testSuiteId, filterCondition) : -1;
+        long totalCount = includeTotalCount ? countWithJoin(combined) : -1;
         List<SortField<?>> orderBy = orderByBuilder.build(pageRequest.getSort(), SortWhitelists.METRIC_DEFINITIONS);
 
         int limit = PageRequestSqlBuilder.limit(pageRequest);
         long offset = PageRequestSqlBuilder.offset(pageRequest);
 
-        List<TestSuiteMetricDefinition> content = dsl.select(
+        List<TestSuiteMetricDefinition> content = dsl
+                .select(
                         TEST_SUITE_METRIC_DEFINITIONS.ID,
-                        TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID,
+                        TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_VERSION_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.NAME,
@@ -252,7 +299,10 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
                 .orderBy(orderBy)
                 .limit(limit)
                 .offset(offset)
-                .fetch(this::mapWithDeclarationName);
+                .fetch(this::mapWithDeclarationName)
+                .stream()
+                .map(tsmd -> withTestSuiteId(tsmd, testSuiteId))
+                .toList();
 
         return includeTotalCount ? Page.of(content, pageRequest, totalCount) : Page.withoutTotal(content, pageRequest);
     }
@@ -293,28 +343,42 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
     }
 
     @Override
-    public void deleteByTestSuiteId(UUID testSuiteId) {
-        int deleted = dsl.deleteFrom(TEST_SUITE_METRIC_DEFINITIONS)
-                .where(TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID.eq(testSuiteId.toString()))
-                .execute();
-        log.debug("Deleted TSMDs for test suite: {}, rows affected: {}", testSuiteId, deleted);
+    public long count(UUID testSuiteId) {
+        return countWhere(suiteScope(testSuiteId));
     }
 
     @Override
-    public long count(UUID testSuiteId) {
-        Long count = dsl.selectCount()
-                .from(TEST_SUITE_METRIC_DEFINITIONS)
-                .where(TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID.eq(testSuiteId.toString()))
-                .fetchOne(0, Long.class);
-        return count != null ? count : 0L;
+    public long countByMetricSetId(UUID metricSetId) {
+        return countWhere(TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID.eq(metricSetId.toString()));
     }
 
     @Override
     public Set<String> findNamesByTestSuiteId(UUID testSuiteId) {
-        return new HashSet<>(dsl.select(TEST_SUITE_METRIC_DEFINITIONS.NAME)
+        return findNames(suiteScope(testSuiteId));
+    }
+
+    @Override
+    public Set<String> findNamesByMetricSetIds(Collection<UUID> metricSetIds) {
+        if (metricSetIds.isEmpty()) {
+            return Set.of();
+        }
+        return findNames(TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID.in(
+                metricSetIds.stream().map(UUID::toString).toList()));
+    }
+
+    @Override
+    public Map<UUID, Set<String>> findNamesGroupedByMetricSetIds(Collection<UUID> metricSetIds) {
+        if (metricSetIds.isEmpty()) {
+            return Map.of();
+        }
+        final Map<UUID, Set<String>> grouped = new HashMap<>();
+        dsl.select(TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID, TEST_SUITE_METRIC_DEFINITIONS.NAME)
                 .from(TEST_SUITE_METRIC_DEFINITIONS)
-                .where(TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID.eq(testSuiteId.toString()))
-                .fetch(TEST_SUITE_METRIC_DEFINITIONS.NAME));
+                .where(TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID.in(
+                        metricSetIds.stream().map(UUID::toString).toList()))
+                .forEach(r -> grouped.computeIfAbsent(UUID.fromString(r.value1()), k -> new HashSet<>())
+                        .add(r.value2()));
+        return grouped;
     }
 
     @Override
@@ -326,8 +390,8 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
                 .map(tsmd -> (Query) dsl.insertInto(TEST_SUITE_METRIC_DEFINITIONS)
                         .set(TEST_SUITE_METRIC_DEFINITIONS.ID, tsmd.getId().toString())
                         .set(
-                                TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID,
-                                tsmd.getTestSuiteId().toString())
+                                TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID,
+                                tsmd.getMetricSetId().toString())
                         .set(
                                 TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID,
                                 tsmd.getMetricDeclarationId().toString())
@@ -349,9 +413,20 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
 
     @Override
     public List<TestSuiteMetricDefinition> findBatchByTestSuiteId(UUID testSuiteId, int offset, int limit) {
+        return findBatch(suiteScope(testSuiteId), offset, limit).stream()
+                .map(tsmd -> withTestSuiteId(tsmd, testSuiteId))
+                .toList();
+    }
+
+    @Override
+    public List<TestSuiteMetricDefinition> findBatchByMetricSetId(UUID metricSetId, int offset, int limit) {
+        return findBatch(TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID.eq(metricSetId.toString()), offset, limit);
+    }
+
+    private List<TestSuiteMetricDefinition> findBatch(Condition scope, int offset, int limit) {
         return dsl.select(
                         TEST_SUITE_METRIC_DEFINITIONS.ID,
-                        TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID,
+                        TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_VERSION_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.NAME,
@@ -367,18 +442,39 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
                 .from(TEST_SUITE_METRIC_DEFINITIONS)
                 .join(METRIC_DECLARATIONS)
                 .on(TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID.eq(METRIC_DECLARATIONS.ID))
-                .where(TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID.eq(testSuiteId.toString()))
-                .orderBy(TEST_SUITE_METRIC_DEFINITIONS.CREATED_AT_MS.asc())
+                .where(scope)
+                .orderBy(TEST_SUITE_METRIC_DEFINITIONS.CREATED_AT_MS.asc(), TEST_SUITE_METRIC_DEFINITIONS.ID.asc())
                 .limit(limit)
                 .offset(offset)
                 .fetch(this::mapWithDeclarationName);
     }
 
-    private long countWithJoin(UUID testSuiteId, Condition filterCondition) {
-        Condition combined = TEST_SUITE_METRIC_DEFINITIONS
-                .TEST_SUITE_ID
-                .eq(testSuiteId.toString())
-                .and(filterCondition);
+    /**
+     * Restricts to metric definitions of the sets attached to the suite. A semi-join on the link table, so every
+     * suite-scoped read is the union over the suite's attached sets (PUBLIC and PRIVATE).
+     */
+    private static Condition suiteScope(UUID testSuiteId) {
+        return TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID.in(DSL.select(TEST_SUITE_METRIC_SETS.METRIC_SET_ID)
+                .from(TEST_SUITE_METRIC_SETS)
+                .where(TEST_SUITE_METRIC_SETS.TEST_SUITE_ID.eq(testSuiteId.toString())));
+    }
+
+    private long countWhere(Condition condition) {
+        Long count = dsl.selectCount()
+                .from(TEST_SUITE_METRIC_DEFINITIONS)
+                .where(condition)
+                .fetchOne(0, Long.class);
+        return count != null ? count : 0L;
+    }
+
+    private Set<String> findNames(Condition condition) {
+        return new HashSet<>(dsl.select(TEST_SUITE_METRIC_DEFINITIONS.NAME)
+                .from(TEST_SUITE_METRIC_DEFINITIONS)
+                .where(condition)
+                .fetch(TEST_SUITE_METRIC_DEFINITIONS.NAME));
+    }
+
+    private long countWithJoin(Condition combined) {
         Long count = dsl.selectCount()
                 .from(TEST_SUITE_METRIC_DEFINITIONS)
                 .join(METRIC_DECLARATIONS)
@@ -388,10 +484,24 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
         return count != null ? count : 0L;
     }
 
-    private List<AggregatedMetricDefinition> fetchAggregated(Condition condition) {
+    /**
+     * Suite-scoped reads span several sets, so the suite id is not a column of the row; it is the id the
+     * caller asked for and is stamped on the result as transient context.
+     */
+    private static TestSuiteMetricDefinition withTestSuiteId(TestSuiteMetricDefinition tsmd, UUID testSuiteId) {
+        tsmd.setTestSuiteId(testSuiteId);
+        return tsmd;
+    }
+
+    private static AggregatedMetricDefinition withTestSuiteId(AggregatedMetricDefinition tsmd, UUID testSuiteId) {
+        tsmd.setTestSuiteId(testSuiteId);
+        return tsmd;
+    }
+
+    private List<AggregatedMetricDefinition> fetchAggregated(Condition condition, UUID testSuiteId) {
         try (ResultSet rs = dsl.select(
                         TEST_SUITE_METRIC_DEFINITIONS.ID,
-                        TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID,
+                        TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_VERSION_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.NAME,
@@ -424,7 +534,7 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
             List<AggregatedMetricDefinition> results = new ArrayList<>();
             int rowNum = 0;
             while (rs.next()) {
-                results.add(aggregatedRowMapper.mapRow(rs, rowNum++));
+                results.add(withTestSuiteId(aggregatedRowMapper.mapRow(rs, rowNum++), testSuiteId));
             }
             return results;
         } catch (SQLException ex) {
@@ -435,7 +545,7 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
     private TestSuiteMetricDefinition mapWithDeclarationName(Record r) {
         return TestSuiteMetricDefinition.builder()
                 .id(UUID.fromString(r.getValue(TEST_SUITE_METRIC_DEFINITIONS.ID)))
-                .testSuiteId(UUID.fromString(r.getValue(TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID)))
+                .metricSetId(UUID.fromString(r.getValue(TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID)))
                 .metricDeclarationId(UUID.fromString(r.getValue(TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID)))
                 .metricDeclarationVersionId(
                         UUID.fromString(r.getValue(TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_VERSION_ID)))

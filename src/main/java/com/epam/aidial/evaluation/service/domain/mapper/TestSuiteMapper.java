@@ -30,7 +30,12 @@ public class TestSuiteMapper {
     private final JsonbMapper jsonbMapper;
     private final ValidationWarningsSerializer warningsSerializer;
 
+    /** Maps without suite attachments: {@code metricSetIds} is empty. Use the overload when the ids are known. */
     public TestSuiteResponseDto toDto(TestSuite entity) {
+        return toDto(entity, List.of());
+    }
+
+    public TestSuiteResponseDto toDto(TestSuite entity, List<UUID> metricSetIds) {
         if (entity == null) {
             return null;
         }
@@ -54,6 +59,7 @@ public class TestSuiteMapper {
                 .description(entity.getDescription())
                 .suiteType(suiteType)
                 .datasetId(entity.getDatasetId())
+                .metricSetIds(metricSetIds != null ? List.copyOf(metricSetIds) : List.of())
                 .deploymentRef(jsonbMapper.map(entity.getDeploymentRef()))
                 .routesRef(jsonbMapper.mapRouteRef(entity.getRoutesRef()))
                 .endpointRef(endpointRef)

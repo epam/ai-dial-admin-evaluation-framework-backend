@@ -75,6 +75,8 @@ import com.epam.aidial.evaluation.functional.tests.McpTryItOutFunctionalTests;
 import com.epam.aidial.evaluation.functional.tests.MetricDeclarationFunctionalTests;
 import com.epam.aidial.evaluation.functional.tests.MetricScoreComputationFunctionalTests;
 import com.epam.aidial.evaluation.functional.tests.MetricScoreResultStructuredQueryFunctionalTests;
+import com.epam.aidial.evaluation.functional.tests.MetricSetApiFunctionalTests;
+import com.epam.aidial.evaluation.functional.tests.MetricSetRepositoryFunctionalTests;
 import com.epam.aidial.evaluation.functional.tests.MultiRequestChainRunFunctionalTests;
 import com.epam.aidial.evaluation.functional.tests.MultiRequestSuiteValidationFunctionalTests;
 import com.epam.aidial.evaluation.functional.tests.MultiTurnCsvFunctionalTests;
@@ -128,6 +130,7 @@ import com.epam.aidial.evaluation.functional.tests.TestSuiteCloneFunctionalTests
 import com.epam.aidial.evaluation.functional.tests.TestSuiteDatasetFunctionalTests;
 import com.epam.aidial.evaluation.functional.tests.TestSuiteFunctionalTests;
 import com.epam.aidial.evaluation.functional.tests.TestSuiteMetricDefinitionFunctionalTests;
+import com.epam.aidial.evaluation.functional.tests.TestSuiteMetricSetsFunctionalTests;
 import com.epam.aidial.evaluation.functional.tests.TestSuiteRunConfigFunctionalTests;
 import com.epam.aidial.evaluation.functional.tests.TestSuiteRunCostExtensionFunctionalTests;
 import com.epam.aidial.evaluation.functional.tests.TestSuiteRunFunctionalTests;
@@ -490,7 +493,16 @@ public class PostgresFunctionalTests extends FunctionalTests {
     class MetricDeclarationTests extends MetricDeclarationFunctionalTests {}
 
     @Nested
+    class MetricSetRepositoryTests extends MetricSetRepositoryFunctionalTests {}
+
+    @Nested
+    class MetricSetApiTests extends MetricSetApiFunctionalTests {}
+
+    @Nested
     class TestSuiteMetricDefinitionTests extends TestSuiteMetricDefinitionFunctionalTests {}
+
+    @Nested
+    class TestSuiteMetricSetsTests extends TestSuiteMetricSetsFunctionalTests {}
 
     @Nested
     class TemplateVariableTests extends TemplateVariableFunctionalTests {}

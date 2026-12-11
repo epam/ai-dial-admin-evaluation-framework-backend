@@ -13,7 +13,7 @@ relate. Column-level detail (types, indexes, JSONB shapes, migration history) li
 
 | DB | Role | Entities |
 |----|------|----------|
-| **Meta** | Authoring + run control; transactional, mutable, FK-enforced | Dataset, TestCase, RevalidationTask, TestSuite, MetricDeclaration (+ versions), TestSuiteMetricDefinition, TestSuiteRun, TestCaseRunInput, RunMetricSnapshot |
+| **Meta** | Authoring + run control; transactional, mutable, FK-enforced | Dataset, TestCase, RevalidationTask, TestSuite, MetricDeclaration (+ versions), MetricSet, TestSuiteMetricDefinition, TestSuiteRun, TestCaseRunInput, RunMetricSnapshot |
 | **Analytics** | Run outputs; append-only, high volume | TestCaseRunResult, EvalSummary, TestCaseEvalScore, TestCaseMetricScoresAggregated, MetricScoreResult, RunDeletion |
 
 - Both are PostgreSQL with separate Flyway histories, `DSLContext`s and transaction managers — see
@@ -33,7 +33,9 @@ erDiagram
     DATASET ||--o{ TEST_CASE : "owns (CASCADE)"
     DATASET ||--o{ REVALIDATION_TASK : "revalidated by (CASCADE)"
     DATASET |o--o{ TEST_SUITE : "bound by (RESTRICT; nullable)"
-    TEST_SUITE ||--o{ TEST_SUITE_METRIC_DEFINITION : "applies (CASCADE)"
+    METRIC_SET ||--o{ TEST_SUITE_METRIC_DEFINITION : "owns (CASCADE)"
+    TEST_SUITE ||--o{ TEST_SUITE_METRIC_SET : "attaches (CASCADE)"
+    METRIC_SET ||--o{ TEST_SUITE_METRIC_SET : "attached by (RESTRICT)"
     METRIC_DECLARATION ||--o{ METRIC_DECLARATION_VERSION : "versioned (NO ACTION)"
     METRIC_DECLARATION ||--o{ TEST_SUITE_METRIC_DEFINITION : "referenced by"
     METRIC_DECLARATION_VERSION ||--o{ TEST_SUITE_METRIC_DEFINITION : "pinned by"
@@ -57,9 +59,17 @@ erDiagram
         string dataset_id FK "nullable"
         string suite_type "DEPLOYMENT|ROUTE|MCP_TOOL"
     }
+    METRIC_SET {
+        string id PK
+        string visibility "PUBLIC|PRIVATE"
+    }
+    TEST_SUITE_METRIC_SET {
+        string test_suite_id PK, FK
+        string metric_set_id PK, FK
+    }
     TEST_SUITE_METRIC_DEFINITION {
         string id PK
-        string test_suite_id FK
+        string metric_set_id FK
         string metric_declaration_id FK
         string metric_declaration_version_id FK
     }
@@ -116,10 +126,18 @@ filter) selects runnable cases. `is_valid` covers config only
 (`schema_version`, config/input/output JSON schemas); the declaration row denormalizes the latest
 `display_name`/`description`. Sync upserts; it never removes declarations.
 
-**TestSuiteMetricDefinition (TSMD)** — application of a metric to a suite: unique name per suite,
-`config_bindings`/`input_bindings`, pinned `metric_declaration_version_id` (resolved server-side to latest
-at write time), `is_enabled`, soft `is_valid` + warnings, optional JSONata `condition` evaluated per result
-row (see AGENTS.md "Conditional metric execution").
+**MetricSet** — named, shareable group of metric definitions. `visibility` is `PUBLIC` (listed, name unique
+case-insensitively among PUBLIC sets, attachable to many suites) or `PRIVATE` (hidden, attached to exactly one
+suite; a suite has at most one, both enforced by trigger). A suite attaches many sets through
+`test_suite_metric_sets`; metric names must be unique (ignoring case) across the sets attached to one suite
+(application-checked). Optimistic `version`. A PUBLIC set with dependents cannot be deleted. See
+[metric-sets](../patterns/metric-sets.md).
+
+**TestSuiteMetricDefinition (TSMD)** — application of a metric, owned by a Metric Set (`metric_set_id`): unique
+name per set, `config_bindings`/`input_bindings`, pinned `metric_declaration_version_id` (resolved server-side to
+latest at write time), `is_enabled`, soft `is_valid` + warnings (suite-independent; binding validity against a
+suite's dataset and response columns is computed per suite on read), optional JSONata `condition` evaluated per
+result row (see AGENTS.md "Conditional metric execution"). A suite's metrics are the union over its attached sets.
 
 **TestSuiteRun** — one execution of a suite. `status`: `PENDING → RUNNING → COMPLETED | FAILED`; cancelling a
 `RUNNING` run goes via `CANCELLING → CANCELLED` (or `FAILED`), cancelling a `PENDING` run is a CAS straight to
@@ -176,6 +194,8 @@ each metric, collapsed across run/request/turn indices; feeds statistics, overal
 - PostgreSQL for both meta and analytics (JDBC + jOOQ, no JPA).
 - Global scope: no workspace/tenant dimension.
 - Metric declarations are versioned; a TSMD pins the version it was configured against.
+- Metric definitions are owned by a Metric Set, not by a suite; a suite attaches many sets and runs the union.
+  No immutable set versions: edits of a PUBLIC set apply in place to every attached suite (guarded and revalidated).
 - Metric declaration identity is `(provider_id, name)`; sync never deletes missing declarations.
 - Test-case name is unique per dataset; run comparison matches rows on `lower(test_case_name)` +
   run/request/turn index, not on test-case id.

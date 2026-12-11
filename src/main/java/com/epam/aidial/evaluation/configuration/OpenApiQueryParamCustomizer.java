@@ -54,6 +54,21 @@ public class OpenApiQueryParamCustomizer implements OpenApiCustomizer {
                                     + "endpoint to PUBLIC datasets only — PRIVATE datasets are accessible "
                                     + "by id but never appear in this list.")),
             Map.entry(
+                    "/api/v1/metric-sets",
+                    new EndpointParamConfig(
+                            FilterWhitelists.METRIC_SETS,
+                            SortWhitelists.METRIC_SETS,
+                            PaginationType.OFFSET,
+                            "Note: `visibility` is not a filterable field. The server hard-filters this "
+                                    + "endpoint to PUBLIC metric sets only — PRIVATE sets are accessible "
+                                    + "by id but never appear in this list.")),
+            Map.entry(
+                    "/api/v1/metric-sets/{metricSetId}/metric-definitions",
+                    new EndpointParamConfig(
+                            FilterWhitelists.METRIC_DEFINITIONS,
+                            SortWhitelists.METRIC_DEFINITIONS,
+                            PaginationType.OFFSET)),
+            Map.entry(
                     "/api/v1/test-suites",
                     new EndpointParamConfig(
                             FilterWhitelists.TEST_SUITES, SortWhitelists.TEST_SUITES, PaginationType.OFFSET)),

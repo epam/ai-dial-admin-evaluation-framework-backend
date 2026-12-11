@@ -45,7 +45,6 @@ public class RevalidationService {
     private final DatasetRepository datasetRepository;
     private final TestCaseValidationService testCaseValidationService;
     private final SuiteValidationService suiteValidationService;
-    private final TestSuiteMetricDefinitionService testSuiteMetricDefinitionService;
     private final JsonbMapper jsonbMapper;
     private final RevalidationProperties revalidationProperties;
     private final ValidationWarningsSerializer warningsSerializer;
@@ -53,7 +52,6 @@ public class RevalidationService {
     private final SchemaChangeCoercer schemaChangeCoercer;
     private final DurableWarningMerger durableWarningMerger;
     private final Clock clock;
-    private final ResponseColumnUnionResolver responseColumnUnionResolver;
 
     /**
      * Runs re-validation rooted at the given dataset synchronously, in the caller's transaction. Returns the
@@ -106,7 +104,7 @@ public class RevalidationService {
 
             // Phase 2 runs even when Phase 1 times out; the suite-level revalidation result is independent
             // of per-test-case progress and still useful operationally to surface suite-level breakage.
-            runPhase2(datasetId, datasetSchema, dataset.getTestCaseSchema());
+            runPhase2(datasetId, datasetSchema);
 
             if (RevalidationStatus.RUNNING.name().equals(task.getStatus())) {
                 task.setStatus(RevalidationStatus.COMPLETED.name());
@@ -368,18 +366,17 @@ public class RevalidationService {
 
     /**
      * Phase 2 — per-suite resilient fan-out. For every suite referencing the dataset:
-     * revalidate the suite's wiring against the (new) dataset schema, revalidate every TSMD
-     * attached to the suite, and write the (isValid, validationWarnings, updatedAt) tuple.
+     * revalidate the suite's wiring against the (new) dataset schema and write the
+     * (isValid, validationWarnings, updatedAt) tuple. Metric definitions are not touched: their validity against
+     * the dataset schema is computed per suite on read.
      */
-    private void runPhase2(UUID datasetId, List<FieldDefinitionDto> datasetSchema, String datasetSchemaJson) {
+    private void runPhase2(UUID datasetId, List<FieldDefinitionDto> datasetSchema) {
         for (TestSuite suite : testSuiteRepository.findSuitesReferencingDataset(datasetId)) {
             // Deliberately broad: per-suite isolation boundary in batch revalidation (design.md D4).
             // Catching narrow exception types here risks the entire suite list aborting on an
             // unexpected runtime error in one suite.
             try {
                 ValidationResult validationResult = suiteValidationService.validateSuite(suite, datasetSchema);
-                testSuiteMetricDefinitionService.revalidateAllForSuite(
-                        suite.getId(), datasetSchemaJson, responseColumnUnionResolver.unionJson(suite));
                 testSuiteRepository.updateValidation(
                         suite.getId(),
                         validationResult.isValid(),

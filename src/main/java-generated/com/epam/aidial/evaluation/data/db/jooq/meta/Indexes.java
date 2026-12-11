@@ -7,11 +7,13 @@ package com.epam.aidial.evaluation.data.db.jooq.meta;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.Datasets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricDeclarationVersions;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricDeclarations;
+import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricSets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.RevalidationTasks;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.RunMetricSnapshots;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestCaseRunInputs;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestCases;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteMetricDefinitions;
+import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteMetricSets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteRuns;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteSchedules;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuites;
@@ -34,6 +36,7 @@ public class Indexes {
 
     public static final Index IDX_DATASETS_CREATED_AT_MS = Internal.createIndex(DSL.name("idx_datasets_created_at_ms"), Datasets.DATASETS, new OrderField[] { Datasets.DATASETS.CREATED_AT_MS.desc() }, false);
     public static final Index IDX_METRIC_DECLARATION_VERSIONS_DECLARATION_ID = Internal.createIndex(DSL.name("idx_metric_declaration_versions_declaration_id"), MetricDeclarationVersions.METRIC_DECLARATION_VERSIONS, new OrderField[] { MetricDeclarationVersions.METRIC_DECLARATION_VERSIONS.METRIC_DECLARATION_ID }, false);
+    public static final Index IDX_METRIC_SETS_CREATED_AT_MS = Internal.createIndex(DSL.name("idx_metric_sets_created_at_ms"), MetricSets.METRIC_SETS, new OrderField[] { MetricSets.METRIC_SETS.CREATED_AT_MS.desc() }, false);
     public static final Index IDX_REVALIDATION_TASKS_DATASET_ID = Internal.createIndex(DSL.name("idx_revalidation_tasks_dataset_id"), RevalidationTasks.REVALIDATION_TASKS, new OrderField[] { RevalidationTasks.REVALIDATION_TASKS.DATASET_ID }, false);
     public static final Index IDX_RUN_METRIC_SNAPSHOTS_RUN_COMPUTED_AT = Internal.createIndex(DSL.name("idx_run_metric_snapshots_run_computed_at"), RunMetricSnapshots.RUN_METRIC_SNAPSHOTS, new OrderField[] { RunMetricSnapshots.RUN_METRIC_SNAPSHOTS.TEST_SUITE_RUN_ID, RunMetricSnapshots.RUN_METRIC_SNAPSHOTS.COMPUTED_AT_MS.desc(), RunMetricSnapshots.RUN_METRIC_SNAPSHOTS.COMPUTATION_ID.desc() }, false);
     public static final Index IDX_TEST_CASE_RUN_INPUTS_RUN_ID = Internal.createIndex(DSL.name("idx_test_case_run_inputs_run_id"), TestCaseRunInputs.TEST_CASE_RUN_INPUTS, new OrderField[] { TestCaseRunInputs.TEST_CASE_RUN_INPUTS.RUN_ID }, false);
@@ -47,7 +50,8 @@ public class Indexes {
     public static final Index IDX_TEST_SUITES_CREATED_AT_MS = Internal.createIndex(DSL.name("idx_test_suites_created_at_ms"), TestSuites.TEST_SUITES, new OrderField[] { TestSuites.TEST_SUITES.CREATED_AT_MS.desc() }, false);
     public static final Index IDX_TEST_SUITES_DATASET_ID = Internal.createIndex(DSL.name("idx_test_suites_dataset_id"), TestSuites.TEST_SUITES, new OrderField[] { TestSuites.TEST_SUITES.DATASET_ID }, false);
     public static final Index IDX_TSMD_METRIC_DECLARATION_ID = Internal.createIndex(DSL.name("idx_tsmd_metric_declaration_id"), TestSuiteMetricDefinitions.TEST_SUITE_METRIC_DEFINITIONS, new OrderField[] { TestSuiteMetricDefinitions.TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID }, false);
-    public static final Index IDX_TSMD_TEST_SUITE_ID = Internal.createIndex(DSL.name("idx_tsmd_test_suite_id"), TestSuiteMetricDefinitions.TEST_SUITE_METRIC_DEFINITIONS, new OrderField[] { TestSuiteMetricDefinitions.TEST_SUITE_METRIC_DEFINITIONS.TEST_SUITE_ID }, false);
+    public static final Index IDX_TSMD_METRIC_SET_ID = Internal.createIndex(DSL.name("idx_tsmd_metric_set_id"), TestSuiteMetricDefinitions.TEST_SUITE_METRIC_DEFINITIONS, new OrderField[] { TestSuiteMetricDefinitions.TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID }, false);
+    public static final Index IDX_TSMS_METRIC_SET_ID = Internal.createIndex(DSL.name("idx_tsms_metric_set_id"), TestSuiteMetricSets.TEST_SUITE_METRIC_SETS, new OrderField[] { TestSuiteMetricSets.TEST_SUITE_METRIC_SETS.METRIC_SET_ID }, false);
     public static final Index UQ_METRIC_DECLARATION_VERSIONS_DECLARATION_VERSION = Internal.createIndex(DSL.name("uq_metric_declaration_versions_declaration_version"), MetricDeclarationVersions.METRIC_DECLARATION_VERSIONS, new OrderField[] { MetricDeclarationVersions.METRIC_DECLARATION_VERSIONS.METRIC_DECLARATION_ID, MetricDeclarationVersions.METRIC_DECLARATION_VERSIONS.SCHEMA_VERSION.desc() }, true);
     public static final Index UQ_METRIC_DECLARATIONS_PROVIDER_ID_NAME = Internal.createIndex(DSL.name("uq_metric_declarations_provider_id_name"), MetricDeclarations.METRIC_DECLARATIONS, new OrderField[] { MetricDeclarations.METRIC_DECLARATIONS.PROVIDER_ID, MetricDeclarations.METRIC_DECLARATIONS.NAME }, true);
     public static final Index UQ_RUN_METRIC_SNAPSHOTS_COMPUTATION_TSMD = Internal.createIndex(DSL.name("uq_run_metric_snapshots_computation_tsmd"), RunMetricSnapshots.RUN_METRIC_SNAPSHOTS, new OrderField[] { RunMetricSnapshots.RUN_METRIC_SNAPSHOTS.COMPUTATION_ID, RunMetricSnapshots.RUN_METRIC_SNAPSHOTS.TSMD_ID }, true);

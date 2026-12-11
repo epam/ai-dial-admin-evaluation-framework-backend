@@ -5,11 +5,18 @@ import com.epam.aidial.evaluation.data.db.model.TestSuiteMetricDefinition;
 import com.epam.aidial.evaluation.data.db.model.filter.FilterCondition;
 import com.epam.aidial.evaluation.data.db.model.pagination.Page;
 import com.epam.aidial.evaluation.data.db.model.pagination.PageRequest;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+/**
+ * Metric definitions are owned by a Metric Set. Methods named {@code ...TestSuiteId} read the union over the
+ * sets attached to the suite (via {@code test_suite_metric_sets}); methods named {@code ...MetricSetId} read one
+ * set. Results of the suite-scoped reads carry the requested suite id as transient context.
+ */
 public interface TestSuiteMetricDefinitionRepository {
 
     TestSuiteMetricDefinition save(TestSuiteMetricDefinition entity);
@@ -17,6 +24,8 @@ public interface TestSuiteMetricDefinitionRepository {
     Optional<TestSuiteMetricDefinition> findById(UUID id);
 
     Optional<TestSuiteMetricDefinition> findByIdAndTestSuiteId(UUID id, UUID testSuiteId);
+
+    Optional<TestSuiteMetricDefinition> findByIdAndMetricSetId(UUID id, UUID metricSetId);
 
     Optional<AggregatedMetricDefinition> findAggregatedByIdAndTestSuiteId(UUID id, UUID testSuiteId);
 
@@ -27,18 +36,27 @@ public interface TestSuiteMetricDefinitionRepository {
     Page<TestSuiteMetricDefinition> findAll(
             UUID testSuiteId, PageRequest pageRequest, List<FilterCondition> filters, boolean includeTotalCount);
 
+    Page<TestSuiteMetricDefinition> findAllByMetricSetId(
+            UUID metricSetId, PageRequest pageRequest, List<FilterCondition> filters, boolean includeTotalCount);
+
     TestSuiteMetricDefinition update(TestSuiteMetricDefinition entity);
 
     void updateValidation(UUID id, boolean valid, String warningsJson);
 
     boolean deleteById(UUID id);
 
-    void deleteByTestSuiteId(UUID testSuiteId);
-
     long count(UUID testSuiteId);
 
-    /** Names of all metric definitions of the suite (any enabled/valid state); no joins. */
+    long countByMetricSetId(UUID metricSetId);
+
+    /** Names of all metric definitions across the sets attached to the suite (any enabled/valid state). */
     Set<String> findNamesByTestSuiteId(UUID testSuiteId);
+
+    /** Names of all metric definitions of the given sets (any enabled/valid state); empty input gives empty output. */
+    Set<String> findNamesByMetricSetIds(Collection<UUID> metricSetIds);
+
+    /** Metric names per set (any enabled/valid state); sets without metrics are absent from the map. */
+    Map<UUID, Set<String>> findNamesGroupedByMetricSetIds(Collection<UUID> metricSetIds);
 
     /**
      * Batch-inserts all given TSMDs using JDBC batching (single round-trip).
@@ -48,9 +66,12 @@ public interface TestSuiteMetricDefinitionRepository {
     void batchInsert(List<TestSuiteMetricDefinition> tsmds, long timestamp);
 
     /**
-     * Returns a batch of TSMDs for the given suite, ordered by {@code created_at_ms ASC}.
+     * Returns a batch of TSMDs across the suite's attached sets, ordered by {@code created_at_ms ASC, id ASC}.
      * Uses an INNER JOIN on {@code metric_declarations} to populate {@code metric_declaration_name}.
      * TSMDs referencing deleted metric declarations are silently excluded by the JOIN.
      */
     List<TestSuiteMetricDefinition> findBatchByTestSuiteId(UUID testSuiteId, int offset, int limit);
+
+    /** Same as {@link #findBatchByTestSuiteId(UUID, int, int)} but for a single set. */
+    List<TestSuiteMetricDefinition> findBatchByMetricSetId(UUID metricSetId, int offset, int limit);
 }

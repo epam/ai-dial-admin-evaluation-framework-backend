@@ -64,4 +64,11 @@ public class TestSuiteCloneRequestDto {
     @Valid
     @Schema(description = "MCP argument template override")
     private ArgumentTemplateDto argumentTemplate;
+
+    @Schema(
+            description = "Optional override of the PUBLIC Metric Sets attached to the clone (at most 20). When"
+                    + " omitted, the clone shares the source's PUBLIC sets. The source's PRIVATE set is always copied"
+                    + " to the clone and cannot be listed (409 PRIVATE_METRIC_SET_ALREADY_ATTACHED).",
+            example = "[\"11111111-1111-1111-1111-111111111111\"]")
+    private List<UUID> metricSetIds;
 }

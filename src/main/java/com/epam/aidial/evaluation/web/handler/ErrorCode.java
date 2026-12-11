@@ -33,6 +33,18 @@ public enum ErrorCode {
     PRIVATE_DATASET_REBIND_FORBIDDEN,
     /** PATCH /datasets/{id}/visibility PUBLIC→PRIVATE rejected because binding count is not exactly 1. */
     PRIVATE_TRANSITION_INVALID_BINDING_COUNT,
+    /** POST /metric-sets with visibility=PRIVATE but no bindToSuiteId. */
+    PRIVATE_METRIC_SET_REQUIRES_SUITE_BINDING,
+    /** POST /metric-sets with visibility=PUBLIC but bindToSuiteId supplied. */
+    PUBLIC_METRIC_SET_FORBIDS_SUITE_BINDING,
+    /** Attempt to attach a PRIVATE metric set to a second suite (app pre-check, or the DB trigger on a race). */
+    PRIVATE_METRIC_SET_ALREADY_ATTACHED,
+    /** Attempt to give a suite a second PRIVATE metric set (app pre-check, or the DB trigger on a race). */
+    SUITE_ALREADY_HAS_PRIVATE_METRIC_SET,
+    /** A destructive edit of a shared metric set would break a dependent suite's overall-score reference. */
+    METRIC_SET_METRIC_IN_USE,
+    /** Metric names would no longer be unique (ignoring case) across the metric sets attached to a suite. */
+    METRIC_NAME_COLLISION,
     /** POST /test-suites/{id}/runs on a suite with datasetId=null. */
     SUITE_HAS_NO_DATASET,
     /** PUT /datasets/{id} renamed a schema field on a PUBLIC dataset that is bound to at least one suite. */

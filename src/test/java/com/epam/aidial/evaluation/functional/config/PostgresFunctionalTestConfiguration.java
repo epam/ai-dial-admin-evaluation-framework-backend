@@ -1,6 +1,7 @@
 package com.epam.aidial.evaluation.functional.config;
 
 import com.epam.aidial.evaluation.data.db.repository.DatasetRepository;
+import com.epam.aidial.evaluation.data.db.repository.MetricSetRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestCaseRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteMetricDefinitionRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteRepository;
@@ -43,6 +44,7 @@ public class PostgresFunctionalTestConfiguration {
             TestSuiteMetricDefinitionRepository tsmdRepository,
             TestCaseRepository testCaseRepository,
             DatasetRepository datasetRepository,
+            MetricSetRepository metricSetRepository,
             @Qualifier("metaDsl") DSLContext metaDsl,
             SuiteScoreWarningsRefresher suiteScoreWarningsRefresher) {
         return new MetaTestDataHelper(
@@ -51,6 +53,7 @@ public class PostgresFunctionalTestConfiguration {
                 tsmdRepository,
                 testCaseRepository,
                 datasetRepository,
+                metricSetRepository,
                 metaDsl,
                 suiteScoreWarningsRefresher);
     }

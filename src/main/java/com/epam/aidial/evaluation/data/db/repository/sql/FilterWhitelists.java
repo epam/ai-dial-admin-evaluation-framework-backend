@@ -4,6 +4,7 @@ import com.epam.aidial.evaluation.data.db.jooq.analytics.tables.TestCaseEvalSumm
 import com.epam.aidial.evaluation.data.db.jooq.analytics.tables.TestCaseRunResults;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.Datasets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricDeclarations;
+import com.epam.aidial.evaluation.data.db.jooq.meta.tables.MetricSets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.RunMetricSnapshots;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestCases;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteMetricDefinitions;
@@ -48,6 +49,42 @@ public final class FilterWhitelists {
                     "updatedAt",
                     FilterFieldDefinition.of(
                             Datasets.DATASETS.UPDATED_AT_MS,
+                            FilterFieldType.LONG,
+                            EnumSet.of(FilterOperator.GT, FilterOperator.GE, FilterOperator.LT, FilterOperator.LE)))));
+
+    public static final FilterSpec METRIC_SETS = FilterSpec.of(Map.ofEntries(
+            Map.entry(
+                    "id",
+                    FilterFieldDefinition.of(
+                            MetricSets.METRIC_SETS.ID,
+                            FilterFieldType.STRING,
+                            EnumSet.of(FilterOperator.EQ, FilterOperator.IN))),
+            Map.entry(
+                    "name",
+                    FilterFieldDefinition.of(
+                            MetricSets.METRIC_SETS.NAME,
+                            FilterFieldType.STRING,
+                            EnumSet.of(FilterOperator.EQ, FilterOperator.NE, FilterOperator.CO, FilterOperator.IN))),
+            Map.entry(
+                    "description",
+                    FilterFieldDefinition.of(
+                            MetricSets.METRIC_SETS.DESCRIPTION, FilterFieldType.STRING, EnumSet.of(FilterOperator.CO))),
+            Map.entry(
+                    "createdBy",
+                    FilterFieldDefinition.of(
+                            MetricSets.METRIC_SETS.CREATED_BY,
+                            FilterFieldType.STRING,
+                            EnumSet.of(FilterOperator.EQ, FilterOperator.NE, FilterOperator.IN))),
+            Map.entry(
+                    "createdAt",
+                    FilterFieldDefinition.of(
+                            MetricSets.METRIC_SETS.CREATED_AT_MS,
+                            FilterFieldType.LONG,
+                            EnumSet.of(FilterOperator.GT, FilterOperator.GE, FilterOperator.LT, FilterOperator.LE))),
+            Map.entry(
+                    "updatedAt",
+                    FilterFieldDefinition.of(
+                            MetricSets.METRIC_SETS.UPDATED_AT_MS,
                             FilterFieldType.LONG,
                             EnumSet.of(FilterOperator.GT, FilterOperator.GE, FilterOperator.LT, FilterOperator.LE)))));
 

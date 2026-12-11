@@ -1,7 +1,7 @@
 # TSMD Validation
 
 ## Purpose
-This spec describes the soft validation and enabled/disabled state management for Test Suite Metric Definitions (TSMDs). Soft validation computes a `valid` flag and `validationWarnings` array on every TSMD create/update and on suite schema changes, without blocking the save operation. TSMDs that fail validation or are explicitly disabled are excluded from metric evaluation.
+This spec describes the soft validation and enabled/disabled state management for Test Suite Metric Definitions (TSMDs). Soft validation computes a `valid` flag and `validationWarnings` array on every TSMD create/update (suite-independent checks) and, for each suite that uses the metric, whenever the metric is read in that suite's context, without blocking the save operation. TSMDs that fail validation or are explicitly disabled are excluded from metric evaluation.
 
 Status: **Implemented**
 
@@ -12,6 +12,8 @@ Status: **Implemented**
 The system SHALL compute a validation result for a TSMD synchronously when the TSMD is created or updated. The result SHALL be stored as `is_valid` (boolean) and `validation_warnings` (JSONB array) on the entity before the INSERT/UPDATE. Validation SHALL NOT block the save — a TSMD with `is_valid = false` is stored successfully and surfaced to the caller via the response DTO.
 
 `MetricDefinitionValidationService` (injectable `@Service` in `service.domain`) SHALL accept the deserialized binding lists, metric config/input schemas (from `MetricDeclarationVersion`), and suite schema context (`testCaseSchema`, `responseColumns` from `TestSuite`), and return a `ValidationResult`.
+
+The result stored on write is the suite-independent result; references to the dataset schema and response columns are evaluated in each attached suite's context when the metric is read (see "Metric validation per attached suite").
 
 #### Scenario: Valid TSMD — all bindings resolved
 - **WHEN** a TSMD is created with `configBindings` and `inputBindings` whose `columnName` references all exist in `testCaseSchema` / `responseColumns` and all required metric properties have non-null bindings
@@ -89,26 +91,27 @@ Each TSMD SHALL have an `enabled` boolean field (default `true`). Clients MAY se
 - **WHEN** client updates a TSMD with `enabled = false`
 - **THEN** system SHALL set `enabled = false` and return the updated value
 
-### Requirement: TSMD auto-revalidation on suite schema update
+### Requirement: Metric validity tracks the suite's schema without stored revalidation
 
-The system SHALL revalidate all TSMDs belonging to a suite synchronously whenever `PUT /api/v1/test-suites/{id}` changes `testCaseSchema` or `responseColumns`. Revalidation SHALL complete within the same request transaction and the updated TSMD validation state SHALL be visible immediately after the suite update response. No separate endpoint call is required.
+Because binding validity is evaluated in the suite's context on every read, a change to the suite's dataset `testCaseSchema` or to its response columns SHALL be visible on the next read of the suite's metric definitions (and on the next run) without any stored TSMD state being rewritten. No separate endpoint call is required.
+Status: **Implemented**
 
-#### Scenario: responseColumns change auto-revalidates TSMDs
+#### Scenario: responseColumns change is reflected on the next read
 - **WHEN** a suite's `responseColumns` is updated (e.g., a column is removed) via `PUT /api/v1/test-suites/{id}`
-- **THEN** the system SHALL synchronously revalidate all TSMDs for the suite; a TSMD with a `Response` binding referencing the removed column SHALL have `is_valid = false` and a `UNRESOLVED_REFERENCE` warning immediately after the suite update response
+- **THEN** the next read of the suite's metric definitions SHALL report a metric with a `Response` binding to the removed column as `valid = false` with an `UNRESOLVED_REFERENCE` warning, and the next run SHALL not execute it
 
-#### Scenario: testCaseSchema change auto-revalidates TSMDs
-- **WHEN** a suite's `testCaseSchema` is updated (e.g., a column is removed) via `PUT /api/v1/test-suites/{id}`
-- **THEN** the system SHALL synchronously revalidate all TSMDs for the suite; a TSMD with a `TestCase` binding referencing the removed column SHALL have `is_valid = false` and a `UNRESOLVED_REFERENCE` warning immediately after the suite update response
+#### Scenario: testCaseSchema change is reflected on the next read
+- **WHEN** the suite's dataset `testCaseSchema` is updated (e.g., a column is removed)
+- **THEN** the next read of the suite's metric definitions SHALL report a metric with a `TestCase` binding to the removed column as `valid = false` with an `UNRESOLVED_REFERENCE` warning
 
-#### Scenario: Unrelated suite update does not trigger TSMD revalidation
-- **WHEN** a suite is updated without changing `testCaseSchema` or `responseColumns` (e.g., only `name` changes)
-- **THEN** TSMD validation state SHALL remain unchanged
+#### Scenario: Unrelated suite update leaves metric validity unchanged
+- **WHEN** a suite is updated without changing its dataset schema or response columns (e.g., only `name` changes)
+- **THEN** the metrics' reported validity SHALL remain unchanged
 
 ### Requirement: Response reference resolution spans the suite's request chain
 TSMD soft validation SHALL resolve `Response`-sourced binding references against the **suite-wide union** of response columns — the suite's own `responseColumns` plus every `additionalRequests[i].responseColumns` — so a binding to a column declared on any request in the chain resolves cleanly and does NOT produce an `UNRESOLVED_REFERENCE` warning. A reference that matches no column anywhere in the chain SHALL continue to produce `UNRESOLVED_REFERENCE`. Because response-column names are globally unique across the chain, resolution SHALL remain by bare name with no request qualifier and no ambiguity.
 
-Automatic revalidation of a suite's TSMDs SHALL be triggered when the **union** of response columns changes on a suite update — including when a column is added to, removed from, or renamed within any `additionalRequests[i].responseColumns`, or when an entry is added to or removed from `additionalRequests` — and SHALL NOT be triggered by a change to an additional request that leaves the union unchanged (for example an edit to its `urlTemplate`, `headers` or `inputBindings`). The revalidation itself SHALL be performed with the post-update union.
+A change to the union of response columns on a suite update — a column added to, removed from, or renamed within any `additionalRequests[i].responseColumns`, or an entry added to or removed from `additionalRequests` — SHALL be reflected the next time the suite's metrics are read; no stored state is rewritten, and an edit that leaves the union unchanged (for example to an additional request's `urlTemplate`, `headers` or `inputBindings`) SHALL change nothing.
 Status: **Implemented**
 
 #### Scenario: Binding to an additional request's column resolves
@@ -119,25 +122,17 @@ Status: **Implemented**
 - **WHEN** a TSMD binds a metric parameter to a response column declared on no request in the chain
 - **THEN** validation SHALL emit `UNRESOLVED_REFERENCE` for that binding and the TSMD SHALL be marked invalid
 
-#### Scenario: Adding a column to an additional request triggers revalidation
+#### Scenario: Adding a column to an additional request is reflected on read
 - **WHEN** `PUT /api/v1/test-suites/{id}` adds a response column to `additionalRequests[0]`
-- **THEN** the suite's TSMDs SHALL be revalidated synchronously against the new union
+- **THEN** a metric bound to that column SHALL be reported valid on the next read of the suite's metrics
 
-#### Scenario: Removing an additional request triggers revalidation
+#### Scenario: Removing an additional request is reflected on read
 - **WHEN** an update removes an `additionalRequests` entry that declared response columns
-- **THEN** the suite's TSMDs SHALL be revalidated, and any TSMD binding to one of the removed columns SHALL become invalid with `UNRESOLVED_REFERENCE`
+- **THEN** a metric binding to one of the removed columns SHALL be reported invalid with `UNRESOLVED_REFERENCE` on the next read
 
-#### Scenario: Non-column chain edits do not trigger revalidation
+#### Scenario: Non-column chain edits change nothing
 - **WHEN** an update changes only an additional request's `urlTemplate`, leaving every request's `responseColumns` untouched
-- **THEN** TSMD revalidation SHALL NOT be triggered
-
-### Requirement: TSMD revalidation via manual suite revalidation endpoint
-
-When `POST /api/v1/test-suites/{id}/revalidation` is triggered, the system SHALL revalidate all TSMDs belonging to the suite in addition to revalidating test cases. TSMD revalidation SHALL use `MetricDefinitionValidationService` and SHALL run synchronously before the paginated test-case loop begins. The revalidation task response SHALL NOT include separate TSMD counters — TSMD revalidation is a side effect of the suite revalidation operation. The primary use case is restoring accurate validation state for TSMDs that were created before the DB migration (existing rows default to `is_valid = true` regardless of actual binding correctness).
-
-#### Scenario: Manual revalidation corrects stale default validation state
-- **WHEN** a suite has TSMDs that were persisted before the `is_valid` / `validation_warnings` columns existed (or otherwise have stale `is_valid = true` from the migration default) and client calls `POST /api/v1/test-suites/{id}/revalidation`
-- **THEN** the system SHALL revalidate all TSMDs for the suite; a TSMD with a binding referencing a non-existent column SHALL be updated to `is_valid = false` with an `UNRESOLVED_REFERENCE` warning
+- **THEN** the suite's metrics SHALL be reported exactly as before
 
 ### Requirement: Output schema validation in TSMD soft validation
 The `MetricDefinitionValidationService` SHALL validate the metric declaration version's `output_schema` during TSMD creation, update, and revalidation. Validation SHALL use `OutputSchemaFieldExtractor.extractFieldNames(outputSchema)` — if the returned list is empty, the output schema is invalid. This covers null/blank input, missing `"properties"` key, non-object `"properties"`, empty `"properties"`, and malformed JSON. If validation fails, the TSMD SHALL be marked `is_valid = false` with a warning code `INVALID_OUTPUT_SCHEMA`.
@@ -211,6 +206,30 @@ Status: **Implemented**
 - **WHEN** a TSMD is created with `value = null` for a property NOT listed in `"required"`
 - **THEN** `is_valid = true` and `validationWarnings = []`
 
+### Requirement: Metric validation per attached suite
+Suite-independent validation (declaration/version consistency, `condition` syntax, binding shape, name rules) SHALL be stored with the metric definition. Context validation of bindings against the dataset schema and the suite's response-column union (request #0 plus the request chain) SHALL be evaluated per suite the set is attached to, and its result SHALL be reported on the metric for that suite (response `valid`/`validationWarnings`) without affecting the suite's own `valid` flag or warnings, which stay configuration-only. A metric SHALL be considered runnable for a suite only when its set-level validation passes, it is enabled, and its context validation for that suite passes. The same metric MAY therefore be valid for one suite and invalid for another.
+Status: **Implemented**
+
+#### Scenario: Same metric, two suites
+- **WHEN** a shared metric binds response column `answer` and suite A declares that response column while suite B does not
+- **THEN** the metric SHALL run for A and be reported unresolved for B, and both suites' own `valid` flags SHALL be unaffected
+
+#### Scenario: Disabled metric
+- **WHEN** a metric is disabled in its set
+- **THEN** it SHALL not run for any attached suite
+
+### Requirement: Cross-set metric name uniqueness
+Metric names SHALL be unique case-insensitively across all sets attached to one suite. The check SHALL run on attach, on create/update/rename of a metric in a set attached to any suite, and on clone and detach, with locks taken for all affected sets in ascending id order. A violation SHALL return HTTP 409 `METRIC_NAME_COLLISION` naming the metric and sets.
+Status: **Implemented**
+
+#### Scenario: Collision on attach
+- **WHEN** a suite already has a `Faithfulness` metric and a set with another `Faithfulness` is attached
+- **THEN** the system SHALL respond with HTTP 409 `METRIC_NAME_COLLISION`
+
+#### Scenario: Collision case-insensitive
+- **WHEN** names differ only by case
+- **THEN** they SHALL collide
+
 ## Implementation Notes
 
 - `MetricDefinitionValidationService`: `com.epam.aidial.evaluation.service.domain.MetricDefinitionValidationService` — accepts `outputSchemaJson` (7th parameter) and uses `OutputSchemaFieldExtractor` to validate it
@@ -219,10 +238,10 @@ Status: **Implemented**
 - `ValidationWarningCode.INVALID_OUTPUT_SCHEMA`: added to `com.epam.aidial.evaluation.service.domain.dto.ValidationWarningCode` with description "Metric output schema is missing, empty, or malformed"
 - Duplicate-binding check: in `TestSuiteMetricDefinitionService.create()` / `.update()` — throw `ValidationException`
 - DB: `test_suite_metric_definitions.is_enabled`, `is_valid`, `validation_warnings` — added via Flyway migration
-- Auto-revalidation on suite update: `TestSuiteService.update()` calls `TestSuiteMetricDefinitionService.revalidateAllForSuite()` synchronously when `testCaseSchema` or `responseColumns` changes
-- Manual revalidation: `RevalidationService.runRevalidationAsync()` calls `revalidateAllForSuite()` synchronously before the test-case loop
+- Per-suite context validation: `SuiteMetricContextValidator` evaluates a metric against the suite's dataset schema and response-column union; `TestSuiteMetricDefinitionService` applies it on alias reads and in `findAllEnabledAndValidAggregatedByTestSuiteId`. Suite and dataset updates no longer rewrite stored TSMD validity (the former `revalidateAllForSuite` was removed).
+- Cross-set name uniqueness: `MetricNameCollisionChecker` (see the `metric-sets` spec and `docs/patterns/metric-sets.md`).
 - New repository method: `TestSuiteMetricDefinitionRepository.updateValidation(UUID id, boolean valid, String warningsJson)`
 - `validationWarnings` on `TestSuiteMetricDefinitionResponseDto` MUST always be serialized as `[]` (empty array) when there are no warnings — never as JSON `null`. Do NOT annotate this field with `@JsonInclude(NON_NULL)`. The mapper MUST initialize the field to an empty list rather than null.
 - `path` convention for `UNRESOLVED_REFERENCE` warnings: use the list-level path (`$.configBindings` or `$.inputBindings`) — not element-level (e.g., `$.configBindings[0]`). The unresolved `columnName` value is identified in the `message` field (e.g., `"Column 'missing_col' not found in testCaseSchema"`).
 - `path` convention for `INVALID_OUTPUT_SCHEMA` warnings: use `$.outputSchema`.
-- `BindingResolver`'s existing fail-fast behavior (throwing `IllegalArgumentException` for missing columns at evaluation time) remains as defense-in-depth. TSMDs with `UNRESOLVED_REFERENCE` warnings are filtered at load time by `findAllEnabledAndValidAggregatedByTestSuiteId`, so the resolver throw path should not trigger in practice; it guards against race conditions or stale validation state between a suite schema change and the next revalidation.
+- `BindingResolver`'s existing fail-fast behavior (throwing `IllegalArgumentException` for missing columns at evaluation time) remains as defense-in-depth. TSMDs with `UNRESOLVED_REFERENCE` warnings are filtered at load time by `findAllEnabledAndValidAggregatedByTestSuiteId`, so the resolver throw path should not trigger in practice; it guards against races between a suite schema change and the next read.

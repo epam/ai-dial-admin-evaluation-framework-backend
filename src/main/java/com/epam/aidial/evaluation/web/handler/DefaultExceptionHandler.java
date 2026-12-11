@@ -13,6 +13,8 @@ import com.epam.aidial.evaluation.service.domain.exception.DatasetVisibilityRule
 import com.epam.aidial.evaluation.service.domain.exception.EntityNotFoundException;
 import com.epam.aidial.evaluation.service.domain.exception.FilterValidationException;
 import com.epam.aidial.evaluation.service.domain.exception.InvalidOperationException;
+import com.epam.aidial.evaluation.service.domain.exception.MetricSetErrorCode;
+import com.epam.aidial.evaluation.service.domain.exception.MetricSetRuleException;
 import com.epam.aidial.evaluation.service.domain.exception.PayloadTooLargeException;
 import com.epam.aidial.evaluation.service.domain.exception.RunNotTerminalException;
 import com.epam.aidial.evaluation.service.domain.exception.SnapshotDatasetMissingException;
@@ -60,6 +62,12 @@ public class DefaultExceptionHandler {
 
     /** Stable MESSAGE TEXT raised by that trigger; {@code P0001} alone is PL/pgSQL's default errcode. */
     private static final String PRIVATE_BINDING_GUARD_MESSAGE_TOKEN = "PRIVATE_DATASET_ALREADY_BOUND";
+
+    /** MESSAGE TEXT raised by {@code tg_test_suite_metric_sets_private_guard} for a PRIVATE set already attached. */
+    private static final String PRIVATE_METRIC_SET_GUARD_MESSAGE_TOKEN = "PRIVATE_METRIC_SET_ALREADY_ATTACHED";
+
+    /** MESSAGE TEXT raised by the same trigger when the suite already has another PRIVATE set. */
+    private static final String SUITE_PRIVATE_METRIC_SET_GUARD_MESSAGE_TOKEN = "SUITE_ALREADY_HAS_PRIVATE_METRIC_SET";
 
     /**
      * The JSON content type is preset so the error body is written even when the request's {@code Accept}
@@ -276,6 +284,14 @@ public class DefaultExceptionHandler {
         return ResponseEntity.status(status).body(new ErrorView(req, status, wireCode, ex.getMessage()));
     }
 
+    @ExceptionHandler(MetricSetRuleException.class)
+    public ResponseEntity<ErrorView> handleMetricSetRuleError(HttpServletRequest req, MetricSetRuleException ex) {
+        logUncaught(ex);
+        final ErrorCode wireCode = toWireErrorCode(ex.getErrorCode());
+        final HttpStatus status = metricSetStatusFor(ex.getErrorCode());
+        return ResponseEntity.status(status).body(new ErrorView(req, status, wireCode, ex.getMessage()));
+    }
+
     /**
      * Maps the {@code tg_test_suites_private_binding_guard} trigger's
      * {@code RAISE EXCEPTION USING ERRCODE='P0001'} to HTTP 409 with
@@ -308,20 +324,39 @@ public class DefaultExceptionHandler {
         SQLException sqlEx = findSqlException(ex);
         if (sqlEx == null
                 || !PRIVATE_BINDING_GUARD_SQL_STATE.equals(sqlEx.getSQLState())
-                || sqlEx.getMessage() == null
-                || !sqlEx.getMessage().contains(PRIVATE_BINDING_GUARD_MESSAGE_TOKEN)) {
+                || sqlEx.getMessage() == null) {
+            return null;
+        }
+        final String dbMessage = sqlEx.getMessage();
+        final ErrorView view;
+        if (dbMessage.contains(PRIVATE_BINDING_GUARD_MESSAGE_TOKEN)) {
+            view = new ErrorView(
+                    req,
+                    HttpStatus.CONFLICT,
+                    ErrorCode.PRIVATE_DATASET_ALREADY_BOUND,
+                    DatasetVisibilityRuleException.PRIVATE_DATASET_ALREADY_BOUND_MESSAGE);
+        } else if (dbMessage.contains(PRIVATE_METRIC_SET_GUARD_MESSAGE_TOKEN)) {
+            view = new ErrorView(
+                    req,
+                    HttpStatus.CONFLICT,
+                    ErrorCode.PRIVATE_METRIC_SET_ALREADY_ATTACHED,
+                    MetricSetRuleException.PRIVATE_METRIC_SET_ALREADY_ATTACHED_MESSAGE);
+        } else if (dbMessage.contains(SUITE_PRIVATE_METRIC_SET_GUARD_MESSAGE_TOKEN)) {
+            view = new ErrorView(
+                    req,
+                    HttpStatus.CONFLICT,
+                    ErrorCode.SUITE_ALREADY_HAS_PRIVATE_METRIC_SET,
+                    MetricSetRuleException.SUITE_ALREADY_HAS_PRIVATE_METRIC_SET_MESSAGE);
+        } else {
             return null;
         }
         log.warn(
-                "[{}] Request: {} rejected by the PRIVATE-dataset binding guard",
+                "[{}] Request: {} rejected by a PRIVATE binding guard trigger ({})",
                 req.getMethod(),
                 req.getServletPath(),
+                view.getCode(),
                 ex);
-        return new ErrorView(
-                req,
-                HttpStatus.CONFLICT,
-                ErrorCode.PRIVATE_DATASET_ALREADY_BOUND,
-                DatasetVisibilityRuleException.PRIVATE_DATASET_ALREADY_BOUND_MESSAGE);
+        return view;
     }
 
     private static SQLException findSqlException(Throwable ex) {
@@ -352,6 +387,29 @@ public class DefaultExceptionHandler {
                     SUITE_HAS_NO_DATASET,
                     DATASET_FIELD_RENAME_FORBIDDEN,
                     DATASET_FIELD_REMOVAL_FORBIDDEN -> HttpStatus.CONFLICT;
+        };
+    }
+
+    private static HttpStatus metricSetStatusFor(MetricSetErrorCode code) {
+        return switch (code) {
+            case PRIVATE_METRIC_SET_REQUIRES_SUITE_BINDING, PUBLIC_METRIC_SET_FORBIDS_SUITE_BINDING, VALIDATION_ERROR ->
+                HttpStatus.BAD_REQUEST;
+            case PRIVATE_METRIC_SET_ALREADY_ATTACHED,
+                    SUITE_ALREADY_HAS_PRIVATE_METRIC_SET,
+                    METRIC_SET_METRIC_IN_USE,
+                    METRIC_NAME_COLLISION -> HttpStatus.CONFLICT;
+        };
+    }
+
+    private static ErrorCode toWireErrorCode(MetricSetErrorCode code) {
+        return switch (code) {
+            case PRIVATE_METRIC_SET_REQUIRES_SUITE_BINDING -> ErrorCode.PRIVATE_METRIC_SET_REQUIRES_SUITE_BINDING;
+            case PUBLIC_METRIC_SET_FORBIDS_SUITE_BINDING -> ErrorCode.PUBLIC_METRIC_SET_FORBIDS_SUITE_BINDING;
+            case VALIDATION_ERROR -> ErrorCode.VALIDATION_ERROR;
+            case PRIVATE_METRIC_SET_ALREADY_ATTACHED -> ErrorCode.PRIVATE_METRIC_SET_ALREADY_ATTACHED;
+            case SUITE_ALREADY_HAS_PRIVATE_METRIC_SET -> ErrorCode.SUITE_ALREADY_HAS_PRIVATE_METRIC_SET;
+            case METRIC_SET_METRIC_IN_USE -> ErrorCode.METRIC_SET_METRIC_IN_USE;
+            case METRIC_NAME_COLLISION -> ErrorCode.METRIC_NAME_COLLISION;
         };
     }
 

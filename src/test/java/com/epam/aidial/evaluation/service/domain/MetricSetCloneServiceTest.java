@@ -208,7 +208,8 @@ class MetricSetCloneServiceTest {
     @Test
     @DisplayName("cloneSet with bindToSuiteId merges into the suite's private set and returns it")
     void cloneSet_bound_mergesIntoPrivateSet() {
-        when(metricSetRepository.findByIdForUpdate(publicSetId)).thenReturn(java.util.Optional.of(publicSet()));
+        when(metricSetRepository.findById(publicSetId)).thenReturn(java.util.Optional.of(publicSet()));
+        when(collisionChecker.lockSets(Set.of(publicSetId))).thenReturn(List.of(publicSet()));
         when(metricSetRepository.findAttachedSets(suiteId)).thenReturn(List.of());
         when(metricSetRepository.findAttachedPrivateSet(suiteId)).thenReturn(java.util.Optional.empty());
         when(metricSetService.createPrivateSetFor(suiteId, "user")).thenReturn(privateSet());

@@ -76,10 +76,12 @@ public class MetricSetCloneService {
     @Transactional("metaTransactionManager")
     public MetricSetResponseDto cloneSet(UUID sourceId, MetricSetCloneRequestDto dto, Jwt jwt) {
         log.info("Cloning Metric Set {}", sourceId);
-        final MetricSet source = metricSetRepository.findByIdForUpdate(sourceId).orElseThrow(() -> notFound(sourceId));
         if (dto.getBindToSuiteId() != null) {
-            return mergeIntoSuitePrivateSet(source, dto.getBindToSuiteId(), jwt);
+            // The source is locked together with the suite's attached sets (ascending id), never on its own first.
+            metricSetRepository.findById(sourceId).orElseThrow(() -> notFound(sourceId));
+            return mergeIntoSuitePrivateSet(sourceId, dto.getBindToSuiteId(), jwt);
         }
+        final MetricSet source = metricSetRepository.findByIdForUpdate(sourceId).orElseThrow(() -> notFound(sourceId));
         return copyAsPublicSet(source, dto, jwt);
     }
 
@@ -239,17 +241,21 @@ public class MetricSetCloneService {
         return metricSetMapper.toDto(created);
     }
 
-    private MetricSetResponseDto mergeIntoSuitePrivateSet(MetricSet source, UUID suiteId, Jwt jwt) {
+    private MetricSetResponseDto mergeIntoSuitePrivateSet(UUID sourceId, UUID suiteId, Jwt jwt) {
         suiteProvider.getSuite(suiteId);
         final Set<UUID> toLock = attachedSetIds(suiteId);
-        toLock.add(source.getId());
-        collisionChecker.lockSets(toLock);
+        toLock.add(sourceId);
+        final boolean sourceLocked = collisionChecker.lockSets(toLock).stream()
+                .anyMatch(set -> set.getId().equals(sourceId));
+        if (!sourceLocked) {
+            throw notFound(sourceId);
+        }
         suiteProvider.lockSuite(suiteId);
 
-        final Set<String> names = metricDefinitionRepository.findNamesByMetricSetIds(Set.of(source.getId()));
+        final Set<String> names = metricDefinitionRepository.findNamesByMetricSetIds(Set.of(sourceId));
         collisionChecker.assertNamesFreeInSuite(suiteId, names, Set.of());
         final MetricSet target = findOrCreatePrivateSet(suiteId, jwt);
-        copyMetrics(source.getId(), target.getId(), null, null);
+        copyMetrics(sourceId, target.getId(), null, null);
         metricSetRepository.bumpVersion(target.getId());
         suiteProvider.refreshScoreWarnings(suiteId);
         return metricSetMapper.toDto(

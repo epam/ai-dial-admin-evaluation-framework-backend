@@ -72,9 +72,14 @@ public class TestSuiteMetricDefinitionService {
         log.info("Creating metric definition '{}' for test suite: {}", dto.getName(), testSuiteId);
         suiteProvider.getSuite(testSuiteId);
 
-        // Lock the attached sets before the private set is created or attached: the attach trigger then takes the
-        // suite row, and the lock order (sets, then suites) holds.
+        // Lock the attached sets first (lock order: sets, then suites). The suite row is locked only when there is
+        // no private set yet: a concurrent first create then waits here and, once the winner commits, reuses its
+        // private set via findOrCreatePrivateSet instead of creating a second one. When a private set already
+        // exists it is locked with the attached sets and no suite lock is needed.
         collisionChecker.lockSets(attachedSetIds(testSuiteId));
+        if (metricSetRepository.findAttachedPrivateSet(testSuiteId).isEmpty()) {
+            suiteProvider.lockSuite(testSuiteId);
+        }
         final MetricSet target = metricSetService.findOrCreatePrivateSet(testSuiteId, jwt);
         final TestSuiteMetricDefinitionResponseDto created = setMetricDefinitionService.create(target.getId(), dto);
         return getById(testSuiteId, created.getId());

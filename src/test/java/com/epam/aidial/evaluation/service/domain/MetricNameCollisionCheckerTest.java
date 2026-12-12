@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -14,7 +14,6 @@ import com.epam.aidial.evaluation.data.db.repository.MetricSetRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteMetricDefinitionRepository;
 import com.epam.aidial.evaluation.service.domain.exception.MetricSetErrorCode;
 import com.epam.aidial.evaluation.service.domain.exception.MetricSetRuleException;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,7 +21,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -33,7 +31,6 @@ class MetricNameCollisionCheckerTest {
 
     private static final UUID SET_A = UUID.fromString("00000000-0000-0000-0000-00000000000a");
     private static final UUID SET_B = UUID.fromString("00000000-0000-0000-0000-00000000000b");
-    private static final UUID SET_C = UUID.fromString("00000000-0000-0000-0000-00000000000c");
     private static final UUID SUITE_1 = UUID.randomUUID();
 
     @Mock
@@ -111,34 +108,32 @@ class MetricNameCollisionCheckerTest {
     }
 
     @Test
-    @DisplayName("All affected sets (the set and its suites' other sets) are locked in a single ordered call")
-    void lockAffected_locksOwnAndSiblingSetsTogether() {
-        when(metricSetRepository.findDependents(SET_A))
-                .thenReturn(List.of(
-                        MetricSetDependent.builder().id(SUITE_1).name("S").build()));
-        when(metricSetRepository.findAttachedSets(SUITE_1)).thenReturn(List.of(set(SET_C), set(SET_A), set(SET_B)));
+    @DisplayName("A name present in two attached sets, ignoring case, is reported as a duplicate")
+    void findDuplicateNames_nameInTwoSets_reported() {
+        when(metricSetRepository.findAttachedSets(SUITE_1)).thenReturn(List.of(set(SET_A), set(SET_B)));
+        when(metricDefinitionRepository.findNamesGroupedByMetricSetIds(Set.of(SET_A, SET_B)))
+                .thenReturn(Map.of(SET_A, Set.of("Faithfulness", "Cost"), SET_B, Set.of("faithfulness", "Latency")));
 
-        checker.lockAffectedSets(SET_A);
-
-        ArgumentCaptor<Collection<UUID>> captor = ArgumentCaptor.captor();
-        verify(metricSetRepository).findAllByIdsForUpdate(captor.capture());
-        assertThat(captor.getValue()).containsExactlyInAnyOrder(SET_A, SET_B, SET_C);
+        assertThat(checker.findDuplicateNames(SUITE_1)).containsExactly("faithfulness");
     }
 
     @Test
-    @DisplayName("When a suite attaches the set while locking, the lock is widened to the new affected sets")
-    void lockAffected_widensWhenDependentsChangeDuringLock() {
-        MetricSetDependent suite =
-                MetricSetDependent.builder().id(SUITE_1).name("S").build();
-        when(metricSetRepository.findDependents(SET_A)).thenReturn(List.of()).thenReturn(List.of(suite));
+    @DisplayName("Disjoint names across attached sets yield no duplicates")
+    void findDuplicateNames_disjoint_empty() {
         when(metricSetRepository.findAttachedSets(SUITE_1)).thenReturn(List.of(set(SET_A), set(SET_B)));
+        when(metricDefinitionRepository.findNamesGroupedByMetricSetIds(Set.of(SET_A, SET_B)))
+                .thenReturn(Map.of(SET_A, Set.of("Faithfulness"), SET_B, Set.of("Latency")));
 
-        checker.lockAffectedSets(SET_A);
+        assertThat(checker.findDuplicateNames(SUITE_1)).isEmpty();
+    }
 
-        ArgumentCaptor<Collection<UUID>> captor = ArgumentCaptor.captor();
-        verify(metricSetRepository, times(2)).findAllByIdsForUpdate(captor.capture());
-        assertThat(captor.getAllValues().get(0)).containsExactlyInAnyOrder(SET_A);
-        assertThat(captor.getAllValues().get(1)).containsExactlyInAnyOrder(SET_A, SET_B);
+    @Test
+    @DisplayName("A suite with fewer than two attached sets cannot have cross-set duplicates and is not queried")
+    void findDuplicateNames_singleSet_notQueried() {
+        when(metricSetRepository.findAttachedSets(SUITE_1)).thenReturn(List.of(set(SET_A)));
+
+        assertThat(checker.findDuplicateNames(SUITE_1)).isEmpty();
+        verify(metricDefinitionRepository, never()).findNamesGroupedByMetricSetIds(any());
     }
 
     private static MetricSet set(UUID id) {

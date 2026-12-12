@@ -4,12 +4,18 @@ import com.epam.aidial.evaluation.data.db.model.AggregatedMetricDefinition;
 import com.epam.aidial.evaluation.data.db.model.Dataset;
 import com.epam.aidial.evaluation.data.db.model.TestSuite;
 import com.epam.aidial.evaluation.runner.config.logging.LogExecution;
+import com.epam.aidial.evaluation.runner.dto.ValidationWarningCode;
+import com.epam.aidial.evaluation.runner.dto.ValidationWarningDto;
 import com.epam.aidial.evaluation.service.domain.dto.MetricParameterBindingDto;
 import com.epam.aidial.evaluation.service.domain.dto.ValidationResult;
 import com.epam.aidial.evaluation.service.domain.mapper.JsonbMapper;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,6 +27,10 @@ import org.springframework.stereotype.Component;
  * {@code is_valid} of a definition is only its suite-independent result and this is what says whether a metric is
  * usable for a given suite. The result is a superset of the stored one (the same schema checks plus the two column
  * reference checks). Suite validity itself stays configuration-only and is not affected.
+ *
+ * <p>When the metrics passed to {@link #validateAll} are a suite's full union, a metric name that occurs more than
+ * once (ignoring case) is flagged invalid: the cross-set name rule is only checked best-effort on write, so a
+ * concurrent write can leave such a state, and this makes it visible.
  */
 @Slf4j
 @Component
@@ -58,14 +68,51 @@ public class SuiteMetricContextValidator {
                 tsmd.getVersionOutputSchema());
     }
 
-    /** Validation result per metric id for the given metrics in the suite's context. */
+    /**
+     * Validation result per metric id for the given metrics (the suite's full union) in the suite's context,
+     * including the duplicate-name flag.
+     */
     public Map<UUID, ValidationResult> validateAll(TestSuite suite, List<AggregatedMetricDefinition> tsmds) {
         final SuiteMetricContext context = contextOf(suite);
+        final Set<String> duplicateNames = duplicateNamesOf(tsmds);
         final Map<UUID, ValidationResult> results = new HashMap<>();
         for (AggregatedMetricDefinition tsmd : tsmds) {
-            results.put(tsmd.getId(), validate(tsmd, context));
+            final ValidationResult result = validate(tsmd, context);
+            results.put(
+                    tsmd.getId(),
+                    tsmd.getName() != null && duplicateNames.contains(lower(tsmd.getName()))
+                            ? withDuplicateNameWarning(result, tsmd)
+                            : result);
         }
         return results;
+    }
+
+    private static Set<String> duplicateNamesOf(List<AggregatedMetricDefinition> tsmds) {
+        final Set<String> seen = new HashSet<>();
+        final Set<String> duplicates = new HashSet<>();
+        for (AggregatedMetricDefinition tsmd : tsmds) {
+            if (tsmd.getName() != null && !seen.add(lower(tsmd.getName()))) {
+                duplicates.add(lower(tsmd.getName()));
+            }
+        }
+        return duplicates;
+    }
+
+    private static ValidationResult withDuplicateNameWarning(ValidationResult result, AggregatedMetricDefinition tsmd) {
+        final List<ValidationWarningDto> warnings =
+                new ArrayList<>(result.getWarnings() == null ? List.of() : result.getWarnings());
+        warnings.add(ValidationWarningDto.builder()
+                .fieldName("name")
+                .path("$.name")
+                .code(ValidationWarningCode.INVALID_INPUT)
+                .message("Metric name '" + tsmd.getName()
+                        + "' exists in more than one metric set attached to this test suite; rename one of them")
+                .build());
+        return ValidationResult.builder().valid(false).warnings(warnings).build();
+    }
+
+    private static String lower(String name) {
+        return name.toLowerCase(Locale.ROOT);
     }
 
     private List<MetricParameterBindingDto> parseBindings(String bindingsJson, UUID tsmdId) {

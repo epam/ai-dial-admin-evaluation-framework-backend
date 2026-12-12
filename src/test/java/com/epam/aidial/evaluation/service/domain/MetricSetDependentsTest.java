@@ -1,6 +1,5 @@
 package com.epam.aidial.evaluation.service.domain;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -14,7 +13,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -36,19 +34,6 @@ class MetricSetDependentsTest {
 
     @InjectMocks
     private MetricSetDependents dependents;
-
-    @Test
-    @DisplayName("Dependent suites are locked in the order the repository lists them (ascending id)")
-    void lockSuites_locksInListedOrder() {
-        when(metricSetRepository.findDependents(SET_ID)).thenReturn(List.of(suite(SUITE_A), suite(SUITE_B)));
-
-        List<MetricSetDependent> locked = dependents.lockSuites(SET_ID);
-
-        InOrder order = Mockito.inOrder(suiteProvider);
-        order.verify(suiteProvider).lockSuite(SUITE_A);
-        order.verify(suiteProvider).lockSuite(SUITE_B);
-        assertThat(locked).extracting(MetricSetDependent::getId).containsExactly(SUITE_A, SUITE_B);
-    }
 
     @Test
     @DisplayName("Every dependent suite gets its score warnings refreshed")

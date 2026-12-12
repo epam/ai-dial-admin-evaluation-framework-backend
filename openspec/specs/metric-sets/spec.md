@@ -109,7 +109,7 @@ Status: **Implemented**
 - **THEN** exactly one SHALL commit
 
 ### Requirement: Metric Set publish
-`POST /api/v1/metric-sets/{id}/publish` SHALL run under a `SELECT ... FOR UPDATE` row lock and promote the set to PUBLIC (subject to name uniqueness). It accepts optional `name`/`description` and is a no-op without a `version` bump when the set is already PUBLIC and nothing changes. There is no endpoint to move a PUBLIC set back to PRIVATE; use detach (`POST /api/v1/test-suites/{id}/metric-sets/{setId}/detach`) to give a suite its own private copy.
+`POST /api/v1/metric-sets/{id}/publish` SHALL promote the set to PUBLIC (subject to name uniqueness), writing under the set's optimistic `version` (a concurrent edit yields HTTP 409 `VersionConflictException`, no lock is taken). It accepts optional `name`/`description` and is a no-op without a `version` bump when the set is already PUBLIC and nothing changes. There is no endpoint to move a PUBLIC set back to PRIVATE; use detach (`POST /api/v1/test-suites/{id}/metric-sets/{setId}/detach`) to give a suite its own private copy.
 Status: **Implemented**
 
 #### Scenario: Publish with name
@@ -190,7 +190,7 @@ Status: **Implemented**
 
 ## Implementation Notes
 
-- Entity and persistence: `MetricSet`, `MetricSetRecordMapper`, `MetricSetRepository` / `PostgresMetricSetRepository` (CRUD, the `test_suite_metric_sets` link, locked multi-id fetch in ascending id order); migration `V1.41__Add_metric_sets.sql` (tables, partial unique index, `tg_test_suite_metric_sets_private_guard`, backfill of one PRIVATE set per suite that had metrics).
+- Entity and persistence: `MetricSet`, `MetricSetRecordMapper`, `MetricSetRepository` / `PostgresMetricSetRepository` (CRUD, the `test_suite_metric_sets` link, multi-id fetch in ascending id order); migration `V1.41__Add_metric_sets.sql` (tables, partial unique index, `tg_test_suite_metric_sets_private_guard`, backfill of one PRIVATE set per suite that had metrics).
 - Services: `MetricSetService` (CRUD, visibility, publish, attach/replace, private-set helpers), `MetricSetMetricDefinitionService` (set-scoped metric CRUD), `MetricSetCloneService` (set clone, detach, suite-clone planning), `MetricNameCollisionChecker`, `MetricSetUsageChecker`, `MetricSetDependents`, `MetricSetSuiteProvider`, `MetricSetQueryService` (see `docs/patterns/metric-sets.md`).
 - Web: `MetricSetController` (`/api/v1/metric-sets`), `MetricSetMetricDefinitionController`, `TestSuiteController.replaceMetricSets` / `detachMetricSet`; rule violations are `MetricSetRuleException` mapped by `DefaultExceptionHandler`, which also maps the trigger's `P0001` messages.
 - OpenAPI: example files `api-v1-metric-sets-*` and `api-v1-test-suites-id-metric-sets-*` under `src/main/resources/openapi/examples/`; list parameters registered in `OpenApiQueryParamCustomizer`.

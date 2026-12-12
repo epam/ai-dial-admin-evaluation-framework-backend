@@ -44,9 +44,9 @@ import org.springframework.transaction.annotation.Transactional;
  * validation result on the row. Binding references to test case or response columns are checked per suite, in the
  * context of each attached suite, not here.
  *
- * <p>Every write takes the row locks of all affected sets (this set and the sets sharing a suite with it) in
- * ascending id order and checks the name against the other sets of every suite the set is attached to. Reacting to
- * the change in the attached suites (revalidation, score-reference guards) is wired in by the dependents work.
+ * <p>Writes take no row locks: a create or rename in a PRIVATE set checks the name against the suite's other sets
+ * (best-effort); a PUBLIC set is not checked, to avoid querying every dependent suite. A clash is flagged on the
+ * suite's metrics and refused at run creation. The set's {@code version} is bumped. The attached suites' score warnings are refreshed after each write.
  */
 @Slf4j
 @Service
@@ -70,11 +70,10 @@ public class MetricSetMetricDefinitionService {
     @Transactional("metaTransactionManager")
     public TestSuiteMetricDefinitionResponseDto create(UUID metricSetId, TestSuiteMetricDefinitionRequestDto dto) {
         log.info("Creating metric definition '{}' in metric set {}", dto.getName(), metricSetId);
-        requireSet(metricSetId);
+        final MetricSet set = requireSet(metricSetId);
         final ValidationResult result = validateHard(dto);
 
-        lockAffected(metricSetId);
-        collisionChecker.assertNameFreeForWrite(metricSetId, dto.getName());
+        assertNameFreeForWrite(set, dto.getName());
 
         final TestSuiteMetricDefinition entity = mapper.toEntityForSet(dto, metricSetId);
         applyValidation(entity, result);
@@ -125,14 +124,13 @@ public class MetricSetMetricDefinitionService {
         final MetricSet set = requireSet(metricSetId);
         final ValidationResult result = validateHard(dto);
 
-        lockAffected(metricSetId);
         final TestSuiteMetricDefinition existing =
                 repository.findByIdAndMetricSetId(id, metricSetId).orElseThrow(() -> metricNotFound(id));
         if (!existing.getName().equals(dto.getName())) {
             guardSharedMetrics(set, existing.getName());
         }
         if (!existing.getName().equalsIgnoreCase(dto.getName())) {
-            collisionChecker.assertNameFreeForWrite(metricSetId, dto.getName());
+            assertNameFreeForWrite(set, dto.getName());
         }
 
         mapper.update(existing, dto);
@@ -156,19 +154,12 @@ public class MetricSetMetricDefinitionService {
     public void delete(UUID metricSetId, UUID id) {
         log.info("Deleting metric definition {} from metric set {}", id, metricSetId);
         final MetricSet set = requireSet(metricSetId);
-        lockAffected(metricSetId);
         final TestSuiteMetricDefinition existing =
                 repository.findByIdAndMetricSetId(id, metricSetId).orElseThrow(() -> metricNotFound(id));
         guardSharedMetrics(set, existing.getName());
         repository.deleteById(id);
         metricSetRepository.bumpVersion(metricSetId);
         dependents.refreshScoreWarnings(metricSetId);
-    }
-
-    /** Locks the affected sets (ascending id), then the suites the set is attached to, per the lock order. */
-    private void lockAffected(UUID metricSetId) {
-        collisionChecker.lockAffectedSets(metricSetId);
-        dependents.lockSuites(metricSetId);
     }
 
     /**
@@ -203,6 +194,18 @@ public class MetricSetMetricDefinitionService {
     private void applyValidation(TestSuiteMetricDefinition entity, ValidationResult result) {
         entity.setValid(result.isValid());
         entity.setValidationWarnings(warningsSerializer.serializeWarnings(result.getWarnings()));
+    }
+
+    /**
+     * Name pre-check against the sibling sets of the suites the set is attached to. Only a PRIVATE set (one suite) is
+     * checked: for a PUBLIC set shared by many suites it would query every dependent suite on each write, so a
+     * clash there is surfaced by the dependents endpoint (client warns before editing), the read-time duplicate flag
+     * on the suite's metrics and the {@code createRun} guard instead.
+     */
+    private void assertNameFreeForWrite(MetricSet set, String name) {
+        if (set.getVisibility() == MetricSetVisibility.PRIVATE) {
+            collisionChecker.assertNameFreeForWrite(set.getId(), name);
+        }
     }
 
     private MetricSet requireSet(UUID metricSetId) {

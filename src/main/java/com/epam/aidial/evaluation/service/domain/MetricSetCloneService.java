@@ -41,8 +41,8 @@ import org.springframework.transaction.annotation.Transactional;
  * suite's private set", also used by detach), and the set handling of a suite clone. Copies get fresh metric ids and
  * keep the source's stored validity; the source is never modified.
  *
- * <p>Lock order is the feature-wide one: set rows in ascending id order, then the suite row. Depends only on
- * repositories, {@link MetricSetService} and the suite provider, never on {@code TestSuiteService}.
+ * <p>Takes no row locks (see {@link MetricSetService}). Depends only on repositories, {@link MetricSetService} and
+ * the suite provider, never on {@code TestSuiteService}.
  */
 @Slf4j
 @Service
@@ -77,11 +77,10 @@ public class MetricSetCloneService {
     public MetricSetResponseDto cloneSet(UUID sourceId, MetricSetCloneRequestDto dto, Jwt jwt) {
         log.info("Cloning Metric Set {}", sourceId);
         if (dto.getBindToSuiteId() != null) {
-            // The source is locked together with the suite's attached sets (ascending id), never on its own first.
             metricSetRepository.findById(sourceId).orElseThrow(() -> notFound(sourceId));
             return mergeIntoSuitePrivateSet(sourceId, dto.getBindToSuiteId(), jwt);
         }
-        final MetricSet source = metricSetRepository.findByIdForUpdate(sourceId).orElseThrow(() -> notFound(sourceId));
+        final MetricSet source = metricSetRepository.findById(sourceId).orElseThrow(() -> notFound(sourceId));
         return copyAsPublicSet(source, dto, jwt);
     }
 
@@ -96,15 +95,7 @@ public class MetricSetCloneService {
     public void detach(UUID suiteId, UUID setId, Jwt jwt) {
         log.info("Detaching Metric Set {} from test suite {} as the suite's own copy", setId, suiteId);
         suiteProvider.getSuite(suiteId);
-        final Set<UUID> toLock = attachedSetIds(suiteId);
-        toLock.add(setId);
-        final Map<UUID, MetricSet> locked = collisionChecker.lockSets(toLock).stream()
-                .collect(Collectors.toMap(MetricSet::getId, Function.identity()));
-        final MetricSet set = locked.get(setId);
-        if (set == null) {
-            throw notFound(setId);
-        }
-        suiteProvider.lockSuite(suiteId);
+        final MetricSet set = metricSetRepository.findById(setId).orElseThrow(() -> notFound(setId));
 
         if (set.getVisibility() == MetricSetVisibility.PRIVATE) {
             throw new InvalidOperationException("Metric set " + setId + " is PRIVATE and cannot be detached as a copy");
@@ -194,9 +185,10 @@ public class MetricSetCloneService {
             SuiteCloneSets plan, UUID newSuiteId, String sourcePrefix, String targetPrefix, String createdBy) {
         final Set<UUID> attached = new TreeSet<>();
         if (!plan.publicSetIds().isEmpty()) {
-            final List<MetricSet> locked = collisionChecker.lockSets(plan.publicSetIds());
-            if (locked.size() != plan.publicSetIds().size()) {
-                final Set<UUID> present = locked.stream().map(MetricSet::getId).collect(Collectors.toSet());
+            final List<MetricSet> existing = metricSetRepository.findAllByIds(plan.publicSetIds());
+            if (existing.size() != plan.publicSetIds().size()) {
+                final Set<UUID> present =
+                        existing.stream().map(MetricSet::getId).collect(Collectors.toSet());
                 plan.publicSetIds().stream()
                         .filter(id -> !present.contains(id))
                         .findFirst()
@@ -243,14 +235,7 @@ public class MetricSetCloneService {
 
     private MetricSetResponseDto mergeIntoSuitePrivateSet(UUID sourceId, UUID suiteId, Jwt jwt) {
         suiteProvider.getSuite(suiteId);
-        final Set<UUID> toLock = attachedSetIds(suiteId);
-        toLock.add(sourceId);
-        final boolean sourceLocked = collisionChecker.lockSets(toLock).stream()
-                .anyMatch(set -> set.getId().equals(sourceId));
-        if (!sourceLocked) {
-            throw notFound(sourceId);
-        }
-        suiteProvider.lockSuite(suiteId);
+        metricSetRepository.findById(sourceId).orElseThrow(() -> notFound(sourceId));
 
         final Set<String> names = metricDefinitionRepository.findNamesByMetricSetIds(Set.of(sourceId));
         collisionChecker.assertNamesFreeInSuite(suiteId, names, Set.of());
@@ -318,12 +303,6 @@ public class MetricSetCloneService {
         final int maxBase = ValidationConstants.MAX_METRIC_SET_NAME_LENGTH - suffix.length();
         final String base = sourceName.length() > maxBase ? sourceName.substring(0, maxBase) : sourceName;
         return base + suffix;
-    }
-
-    private Set<UUID> attachedSetIds(UUID suiteId) {
-        return metricSetRepository.findAttachedSets(suiteId).stream()
-                .map(MetricSet::getId)
-                .collect(Collectors.toCollection(HashSet::new));
     }
 
     private static String rewriteRef(String value, String sourcePrefix, String targetPrefix) {

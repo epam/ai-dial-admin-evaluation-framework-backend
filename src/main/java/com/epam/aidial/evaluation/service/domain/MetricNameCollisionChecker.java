@@ -19,7 +19,6 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
@@ -28,11 +27,10 @@ import org.springframework.stereotype.Component;
  * points: attaching sets to a suite, writing (create/rename) a metric in a set against every suite the set is
  * attached to, and copying metrics into a suite (clone, detach, merge).
  *
- * <p>Locking: every path takes the row locks of <b>all</b> affected sets in ascending id order in one statement
- * ({@link #lockAffectedSets}, {@link #lockSets}) before checking, so two writers that could introduce the same name
- * into one suite always serialize on a common set row. Must be called inside a meta transaction.
+ * <p>The checks are best-effort and take no locks: two concurrent writers can both pass and commit the same name
+ * into one suite. {@link #findDuplicateNames} detects that state afterwards (flagged on read, refused at run
+ * creation). Must be called inside a meta transaction.
  */
-@Slf4j
 @Component
 @LogExecution
 @RequiredArgsConstructor
@@ -41,25 +39,16 @@ public class MetricNameCollisionChecker {
     private final MetricSetRepository metricSetRepository;
     private final TestSuiteMetricDefinitionRepository metricDefinitionRepository;
 
-    /** Locks the given sets in ascending id order (single statement); unknown ids are ignored. */
-    public List<MetricSet> lockSets(Collection<UUID> setIds) {
-        return metricSetRepository.findAllByIdsForUpdate(setIds);
-    }
-
     /**
-     * Locks the set and every set attached to any suite the set is attached to, ascending by id. Dependents can
-     * change while waiting for the locks (an attach also locks the set), so the affected ids are recomputed once
-     * after locking and the lock widened if needed.
+     * Lower-cased metric names that exist in more than one set attached to the suite, ascending. Empty when the
+     * suite's sets are collision free (the normal case; a concurrent write can still introduce one).
      */
-    public List<MetricSet> lockAffectedSets(UUID metricSetId) {
-        Set<UUID> affected = affectedSetIds(metricSetId);
-        List<MetricSet> locked = metricSetRepository.findAllByIdsForUpdate(affected);
-        final Set<UUID> recomputed = affectedSetIds(metricSetId);
-        if (!recomputed.equals(affected)) {
-            log.debug("Affected sets of {} changed while locking, widening the lock", metricSetId);
-            locked = metricSetRepository.findAllByIdsForUpdate(recomputed);
+    public List<String> findDuplicateNames(UUID testSuiteId) {
+        final Set<UUID> attached = attachedSetIds(testSuiteId);
+        if (attached.size() < 2) {
+            return List.of();
         }
-        return locked;
+        return collidingNames(metricDefinitionRepository.findNamesGroupedByMetricSetIds(attached));
     }
 
     /**
@@ -68,16 +57,8 @@ public class MetricNameCollisionChecker {
      * @throws MetricSetRuleException {@code METRIC_NAME_COLLISION}
      */
     public void assertNoCollisionAcross(UUID testSuiteId, Collection<UUID> resultingSetIds) {
-        final Map<UUID, Set<String>> namesBySet =
-                metricDefinitionRepository.findNamesGroupedByMetricSetIds(resultingSetIds);
-        final Map<String, Set<UUID>> setsByName = new HashMap<>();
-        namesBySet.forEach((setId, names) -> names.forEach(name ->
-                setsByName.computeIfAbsent(lower(name), k -> new TreeSet<>()).add(setId)));
-        final List<String> colliding = setsByName.entrySet().stream()
-                .filter(e -> e.getValue().size() > 1)
-                .map(Map.Entry::getKey)
-                .sorted()
-                .toList();
+        final List<String> colliding =
+                collidingNames(metricDefinitionRepository.findNamesGroupedByMetricSetIds(resultingSetIds));
         if (!colliding.isEmpty()) {
             throw collision("Metric name(s) " + quoted(colliding)
                     + " exist in more than one of the metric sets attached to test suite " + testSuiteId);
@@ -129,13 +110,15 @@ public class MetricNameCollisionChecker {
         }
     }
 
-    private Set<UUID> affectedSetIds(UUID metricSetId) {
-        final Set<UUID> affected = new HashSet<>();
-        affected.add(metricSetId);
-        for (MetricSetDependent suite : metricSetRepository.findDependents(metricSetId)) {
-            affected.addAll(attachedSetIds(suite.getId()));
-        }
-        return affected;
+    private static List<String> collidingNames(Map<UUID, Set<String>> namesBySet) {
+        final Map<String, Set<UUID>> setsByName = new HashMap<>();
+        namesBySet.forEach((setId, names) -> names.forEach(name ->
+                setsByName.computeIfAbsent(lower(name), k -> new TreeSet<>()).add(setId)));
+        return setsByName.entrySet().stream()
+                .filter(e -> e.getValue().size() > 1)
+                .map(Map.Entry::getKey)
+                .sorted()
+                .toList();
     }
 
     private Set<UUID> attachedSetIds(UUID testSuiteId) {

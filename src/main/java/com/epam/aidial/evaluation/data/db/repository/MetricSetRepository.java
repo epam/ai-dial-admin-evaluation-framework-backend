@@ -19,19 +19,7 @@ public interface MetricSetRepository {
 
     Optional<MetricSet> findById(UUID id);
 
-    /**
-     * Like {@link #findById(UUID)} but takes a row-level {@code FOR UPDATE} lock. Callers MUST be inside
-     * a meta transaction. Lock order across the feature: set rows (ascending id) first, then suite rows.
-     */
-    Optional<MetricSet> findByIdForUpdate(UUID id);
-
-    /**
-     * Locks and returns the given sets in ascending id order (the order every multi-set path must lock in).
-     * Unknown ids are simply absent from the result.
-     */
-    List<MetricSet> findAllByIdsForUpdate(Collection<UUID> ids);
-
-    /** Returns the sets with the given ids (any visibility), ascending by id, without locking. */
+    /** Returns the sets with the given ids (any visibility), ascending by id. Unknown ids are absent. */
     List<MetricSet> findAllByIds(Collection<UUID> ids);
 
     /**
@@ -56,9 +44,19 @@ public interface MetricSetRepository {
     /** Case-insensitive name check among PUBLIC sets, matching {@code uq_metric_sets_public_name}. */
     boolean existsPublicByNameIgnoreCase(String name);
 
-    /** Updates {@code visibility}, {@code name}, {@code description} and bumps {@code version}; callers hold the row lock. */
+    /**
+     * Updates {@code visibility}, {@code name}, {@code description} and bumps {@code version}, guarded by
+     * {@code expectedVersion} (optimistic lock).
+     *
+     * @throws com.epam.aidial.evaluation.data.db.exception.OptimisticLockException on version mismatch
+     */
     void updateVisibilityAndMetadata(
-            UUID id, MetricSetVisibility visibility, String name, String description, long updatedAt);
+            UUID id,
+            MetricSetVisibility visibility,
+            String name,
+            String description,
+            long updatedAt,
+            long expectedVersion);
 
     /** Bumps {@code version} and {@code updated_at_ms} after the set's metric definitions changed. */
     void bumpVersion(UUID id);

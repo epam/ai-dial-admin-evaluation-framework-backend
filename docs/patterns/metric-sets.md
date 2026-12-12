@@ -2,7 +2,7 @@
 
 A **Metric Set** is a named group of metric definitions (TSMDs) that suites attach. Modelled on
 [Dataset](dataset-entity.md) (`PUBLIC`/`PRIVATE`, optimistic `version`, `If-Match`/`ETag`, publish, clone, dependents,
-`FOR UPDATE` row locks), with one difference: a suite attaches **many** sets, not one.
+publish, clone, dependents), with one difference: a suite attaches **many** sets, not one.
 
 ## Model
 
@@ -17,11 +17,21 @@ A **Metric Set** is a named group of metric definitions (TSMDs) that suites atta
   `MetricSetRuleException` and the raw trigger error to the same fixed 409 messages.
 - Migration V1.41 backfills one PRIVATE set per suite with metrics (set id = suite id, name `METRIC_SET_<id>`).
 
-## Lock order (everywhere)
+## Concurrency (no row locks)
 
-Set rows first, **all affected sets in ascending id in one statement** (`MetricSetRepository.findAllByIdsForUpdate`),
-then suite rows in ascending id. Two writers that could put the same metric name into one suite then always serialize
-on a common set row. Use `MetricNameCollisionChecker.lockSets` / `lockAffectedSets`; never lock sets one by one.
+The feature takes no `SELECT ... FOR UPDATE` locks. What guards each race instead:
+
+| Race | Guard |
+|------|-------|
+| Two edits of one set | optimistic `version` (`If-Match` on update; `publish` writes with a `version` predicate), both -> 409 `VersionConflictException` |
+| PRIVATE-set invariants (one per suite, one suite per PRIVATE set), incl. two simultaneous first metric adds | DB trigger `tg_test_suite_metric_sets_private_guard`; the loser gets the fixed 409 and can retry |
+| Delete a set while it is attached | FK `ON DELETE RESTRICT` (`deletePublicSet` maps it to the same 409) |
+| Same metric name added to two sets of one suite concurrently | pre-checks are best-effort; a leftover duplicate is flagged on read and refused at run creation (below) |
+| Metric removed from a PUBLIC set while a suite's score is saved referencing it | `METRIC_SET_METRIC_IN_USE` is a best-effort pre-check; a dangling reference shows as a score-reference warning (`ScoreReferenceValidator`, refreshed after every write) |
+
+A duplicate name across a suite's sets is detected by `MetricNameCollisionChecker.findDuplicateNames` (used by the
+`createRun` guard) and by `SuiteMetricContextValidator.validateAll`, which marks every metric of the duplicated name
+invalid (`INVALID_INPUT` on `$.name`) in alias reads. Suite `valid` stays config-only.
 
 ## Name collision rule
 
@@ -31,7 +41,7 @@ constraint; across sets only the application can check, in `MetricNameCollisionC
 | Check | When |
 |-------|------|
 | `assertNoCollisionAcross` | attaching sets to a suite (`PUT /test-suites/{id}/metric-sets`), suite clone |
-| `assertNameFreeForWrite` | create or rename of a metric, against every suite the set is attached to |
+| `assertNameFreeForWrite` | create or rename of a metric in a **PRIVATE** set (one suite). PUBLIC sets are not checked: that would query every dependent suite per write, so the client warns via `GET /metric-sets/{id}/dependents` and a clash is flagged on the suite's metrics / refused by `createRun` |
 | `assertNamesFreeInSuite` | copying metrics into a suite: set clone with `bindToSuiteId`, detach |
 
 All throw `MetricSetRuleException(METRIC_NAME_COLLISION)` (409). Destructive edits of a PUBLIC set that a dependent

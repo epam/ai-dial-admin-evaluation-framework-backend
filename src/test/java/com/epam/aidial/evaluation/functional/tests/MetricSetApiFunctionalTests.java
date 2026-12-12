@@ -247,7 +247,8 @@ public abstract class MetricSetApiFunctionalTests extends BaseFunctionalTest {
     // ---------------------------------------------------------------- set-scoped metric definitions
 
     @Test
-    @DisplayName("Set-scoped metric CRUD works, and a name colliding with another set of a dependent suite is 409")
+    @DisplayName("Set-scoped metric CRUD works; a name clashing with another set of a dependent suite is accepted for a"
+            + " PUBLIC set and flagged invalid on the suite's metric list")
     void setScopedMetricDefinitions() {
         MetricSet set = metaTestDataHelper.createMetricSet(uniqueName(), MetricSetVisibility.PUBLIC);
         MetricSet neighbour = publicSetWithMetric("Taken");
@@ -261,9 +262,21 @@ public abstract class MetricSetApiFunctionalTests extends BaseFunctionalTest {
         UUID metricId = created.getBody().getId();
         assertThat(created.getBody().getMetricSetId()).isEqualTo(set.getId());
 
-        ResponseEntity<Map<String, Object>> collision = post(base, metric("taken"));
-        assertThat(collision.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(collision.getBody()).containsEntry("code", "METRIC_NAME_COLLISION");
+        // A PUBLIC set is not name-checked on write (it would query every dependent suite); the clash is flagged
+        // on the suite's metrics instead.
+        ResponseEntity<TestSuiteMetricDefinitionResponseDto> clashing = restTemplate.postForEntity(
+                apiUrl(base), jsonEntity(metric("taken")), TestSuiteMetricDefinitionResponseDto.class);
+        assertThat(clashing.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        ResponseEntity<PageResponseDto<TestSuiteMetricDefinitionResponseDto>> suiteMetrics = restTemplate.exchange(
+                apiUrl("/test-suites/" + suite.getId() + "/metric-definitions"),
+                HttpMethod.GET,
+                null,
+                new ParameterizedTypeReference<>() {});
+        assertThat(suiteMetrics.getBody().getContent())
+                .filteredOn(m -> m.getName().equalsIgnoreCase("taken"))
+                .hasSize(2)
+                .allSatisfy(m -> assertThat(m.isValid()).isFalse());
+        restTemplate.exchange(apiUrl(base + "/" + clashing.getBody().getId()), HttpMethod.DELETE, null, Void.class);
 
         assertThat(restTemplate
                         .getForEntity(apiUrl(base + "/" + metricId), TestSuiteMetricDefinitionResponseDto.class)

@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
  * The Metric Set services' narrow window onto test suites. Like {@link DatasetSchemaProvider} it depends only on
  * repositories and the stateless score-warning refresher, never on {@code TestSuiteService}, which breaks the
  * {@code MetricSetService} to {@code TestSuiteService} cycle (the suite service attaches sets, the set services
- * need to look at, lock and refresh suites).
+ * need to look at and refresh suites).
  *
  * <p>Invariant: MUST NOT grow service dependencies, or the DI graph stops being a DAG.
  */
@@ -31,13 +31,6 @@ public class MetricSetSuiteProvider {
         return testSuiteRepository
                 .findById(suiteId)
                 .orElseThrow(() -> new EntityNotFoundException("Test suite not found with id: " + suiteId));
-    }
-
-    /** Locks the suite row (after any set rows, per the lock order); 404 when the suite does not exist. */
-    public void lockSuite(UUID suiteId) {
-        if (!testSuiteRepository.lockById(suiteId)) {
-            throw new EntityNotFoundException("Test suite not found with id: " + suiteId);
-        }
     }
 
     /**

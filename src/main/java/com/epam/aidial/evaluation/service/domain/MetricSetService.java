@@ -30,7 +30,6 @@ import com.epam.aidial.evaluation.service.domain.exception.VersionConflictExcept
 import com.epam.aidial.evaluation.service.domain.filter.FilterParser;
 import com.epam.aidial.evaluation.service.domain.mapper.MetricSetMapper;
 import com.epam.aidial.evaluation.service.domain.sort.SortParser;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -52,8 +51,10 @@ import org.springframework.transaction.annotation.Transactional;
  * Lifecycle of the Metric Set entity itself: CRUD, visibility transition and publish. The metric definitions inside
  * a set are handled by {@link MetricSetMetricDefinitionService}; attaching sets to suites by the suite service.
  *
- * <p>Lock order everywhere: set row first, then suite rows. A suite is only reached through
- * {@link MetricSetSuiteProvider}, never through {@code TestSuiteService}.
+ * <p>No row locks: concurrent edits of one set are guarded by its optimistic {@code version}, the PRIVATE-set
+ * invariants by a DB trigger, and the cross-set name rule is checked best-effort (see
+ * {@link MetricNameCollisionChecker}). A suite is only reached through {@link MetricSetSuiteProvider}, never
+ * through {@code TestSuiteService}.
  */
 @Slf4j
 @Service
@@ -133,13 +134,13 @@ public class MetricSetService {
     }
 
     /**
-     * Updates name and description under the set's row lock and the {@code If-Match} version. Metric content
-     * is edited through the metric-definition endpoints, so no suite needs revalidation here.
+     * Updates name and description under the {@code If-Match} version and the optimistic {@code version} guard.
+     * Metric content is edited through the metric-definition endpoints, so no suite needs revalidation here.
      */
     @Transactional("metaTransactionManager")
     public MetricSetResponseDto update(UUID id, MetricSetRequestDto dto, Long expectedVersion) {
         log.info("Updating Metric Set {}", id);
-        final MetricSet existing = metricSetRepository.findByIdForUpdate(id).orElseThrow(() -> notFound(id));
+        final MetricSet existing = metricSetRepository.findById(id).orElseThrow(() -> notFound(id));
         if (expectedVersion != null && !expectedVersion.equals(existing.getVersion())) {
             throw new VersionConflictException(
                     "Metric set version conflict: expected " + expectedVersion + " but current is "
@@ -169,7 +170,7 @@ public class MetricSetService {
     @Transactional("metaTransactionManager")
     public void delete(UUID id) {
         log.info("Deleting Metric Set {}", id);
-        final MetricSet set = metricSetRepository.findByIdForUpdate(id).orElseThrow(() -> notFound(id));
+        final MetricSet set = metricSetRepository.findById(id).orElseThrow(() -> notFound(id));
         final List<MetricSetDependent> owners = metricSetRepository.findDependents(id);
 
         if (set.getVisibility() == MetricSetVisibility.PUBLIC) {
@@ -186,8 +187,7 @@ public class MetricSetService {
     /**
      * Replaces the PUBLIC sets attached to the suite with exactly the requested ones; the suite's PRIVATE set is
      * neither detached by omission nor required in the list (naming the suite's own PRIVATE set is a no-op).
-     * Locks, in order: the requested and currently attached sets by ascending id, then the suite. Afterwards the
-     * suite's score-reference warnings are refreshed against the new union. Idempotent.
+     * Afterwards the suite's score-reference warnings are refreshed against the new union. Idempotent.
      *
      * @return the ids of all sets now attached to the suite, ascending
      * @throws ValidationException duplicate ids, or more than {@code MAX_ATTACHED_PUBLIC_METRIC_SETS} PUBLIC sets
@@ -203,21 +203,18 @@ public class MetricSetService {
         }
         suiteProvider.getSuite(suiteId);
 
-        final Set<UUID> toLock = new HashSet<>(requested);
-        metricSetRepository.findAttachedSets(suiteId).forEach(set -> toLock.add(set.getId()));
-        final Map<UUID, MetricSet> locked = collisionChecker.lockSets(toLock).stream()
+        final Map<UUID, MetricSet> loaded = metricSetRepository.findAllByIds(requested).stream()
                 .collect(Collectors.toMap(MetricSet::getId, Function.identity()));
-        requested.stream().filter(id -> !locked.containsKey(id)).findFirst().ifPresent(missing -> {
+        requested.stream().filter(id -> !loaded.containsKey(id)).findFirst().ifPresent(missing -> {
             throw notFound(missing);
         });
-        suiteProvider.lockSuite(suiteId);
 
         final List<MetricSet> attachedNow = metricSetRepository.findAttachedSets(suiteId);
         final Set<UUID> attachedIds = attachedNow.stream().map(MetricSet::getId).collect(Collectors.toSet());
         final Set<UUID> requestedPublic = new LinkedHashSet<>();
         final Set<UUID> requestedUnattachedPrivate = new LinkedHashSet<>();
         for (UUID id : requested) {
-            if (locked.get(id).getVisibility() == MetricSetVisibility.PUBLIC) {
+            if (loaded.get(id).getVisibility() == MetricSetVisibility.PUBLIC) {
                 requestedPublic.add(id);
             } else if (!attachedIds.contains(id)) {
                 assertPrivateSetNotAttachedElsewhere(id);
@@ -286,7 +283,7 @@ public class MetricSetService {
     @Transactional("metaTransactionManager")
     public void deletePrivateSetIfEmpty(UUID setId) {
         metricSetRepository
-                .findByIdForUpdate(setId)
+                .findById(setId)
                 .filter(set -> set.getVisibility() == MetricSetVisibility.PRIVATE)
                 .filter(set -> metricDefinitionRepository.countByMetricSetId(setId) == 0)
                 .ifPresent(set -> deletePrivateSet(setId, metricSetRepository.findDependents(setId)));
@@ -296,7 +293,6 @@ public class MetricSetService {
     @Transactional("metaTransactionManager")
     public void deletePrivateSetOf(UUID suiteId) {
         metricSetRepository.findAttachedPrivateSet(suiteId).ifPresent(set -> {
-            metricSetRepository.findByIdForUpdate(set.getId());
             metricSetRepository.detach(suiteId, set.getId());
             metricSetRepository.deleteById(set.getId());
         });
@@ -309,7 +305,7 @@ public class MetricSetService {
     @Transactional("metaTransactionManager")
     public MetricSetResponseDto publish(UUID id, MetricSetPublishRequestDto dto) {
         log.info("Publishing Metric Set {}", id);
-        final MetricSet set = metricSetRepository.findByIdForUpdate(id).orElseThrow(() -> notFound(id));
+        final MetricSet set = metricSetRepository.findById(id).orElseThrow(() -> notFound(id));
 
         final String name = StringUtils.isNotBlank(dto.getName()) ? dto.getName() : set.getName();
         final String description = dto.getDescription() != null ? dto.getDescription() : set.getDescription();
@@ -322,17 +318,23 @@ public class MetricSetService {
 
         try {
             metricSetRepository.updateVisibilityAndMetadata(
-                    id, MetricSetVisibility.PUBLIC, name, description, transactionTimestampContext.getTimestamp());
+                    id,
+                    MetricSetVisibility.PUBLIC,
+                    name,
+                    description,
+                    transactionTimestampContext.getTimestamp(),
+                    set.getVersion());
         } catch (DataIntegrityViolationException ex) {
             rethrowDuplicateName(ex, name);
             throw ex;
+        } catch (OptimisticLockException ex) {
+            throw new VersionConflictException(ex.getMessage(), id, set.getVersion());
         }
         return reload(id);
     }
 
     private void deletePrivateSet(UUID id, List<MetricSetDependent> owners) {
         for (MetricSetDependent owner : owners) {
-            suiteProvider.lockSuite(owner.getId());
             metricSetRepository.detach(owner.getId(), id);
         }
         metricSetRepository.deleteById(id);

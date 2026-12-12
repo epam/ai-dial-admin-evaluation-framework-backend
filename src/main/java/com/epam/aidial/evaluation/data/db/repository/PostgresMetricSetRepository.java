@@ -84,26 +84,6 @@ public class PostgresMetricSetRepository implements MetricSetRepository {
     }
 
     @Override
-    public Optional<MetricSet> findByIdForUpdate(UUID id) {
-        return dsl.selectFrom(METRIC_SETS)
-                .where(METRIC_SETS.ID.eq(id.toString()))
-                .forUpdate()
-                .fetchOptional(recordMapper::map);
-    }
-
-    @Override
-    public List<MetricSet> findAllByIdsForUpdate(Collection<UUID> ids) {
-        if (ids.isEmpty()) {
-            return List.of();
-        }
-        return dsl.selectFrom(METRIC_SETS)
-                .where(METRIC_SETS.ID.in(toStrings(ids)))
-                .orderBy(METRIC_SETS.ID.asc())
-                .forUpdate()
-                .fetch(recordMapper::map);
-    }
-
-    @Override
     public List<MetricSet> findAllByIds(Collection<UUID> ids) {
         if (ids.isEmpty()) {
             return List.of();
@@ -194,15 +174,24 @@ public class PostgresMetricSetRepository implements MetricSetRepository {
 
     @Override
     public void updateVisibilityAndMetadata(
-            UUID id, MetricSetVisibility visibility, String name, String description, long updatedAt) {
-        dsl.update(METRIC_SETS)
+            UUID id,
+            MetricSetVisibility visibility,
+            String name,
+            String description,
+            long updatedAt,
+            long expectedVersion) {
+        final int updated = dsl.update(METRIC_SETS)
                 .set(METRIC_SETS.VISIBILITY, visibility.getValue())
                 .set(METRIC_SETS.NAME, name)
                 .set(METRIC_SETS.DESCRIPTION, description)
                 .set(METRIC_SETS.VERSION, METRIC_SETS.VERSION.add(1))
                 .set(METRIC_SETS.UPDATED_AT_MS, updatedAt)
-                .where(METRIC_SETS.ID.eq(id.toString()))
+                .where(METRIC_SETS.ID.eq(id.toString()).and(METRIC_SETS.VERSION.eq(expectedVersion)))
                 .execute();
+        if (updated == 0) {
+            throw new OptimisticLockException(
+                    "Metric set version conflict: expected version " + expectedVersion + " for id " + id);
+        }
     }
 
     @Override

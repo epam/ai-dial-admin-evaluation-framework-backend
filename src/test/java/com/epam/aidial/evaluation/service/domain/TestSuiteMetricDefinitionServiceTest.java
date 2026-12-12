@@ -14,7 +14,6 @@ import com.epam.aidial.evaluation.data.db.model.MetricSet;
 import com.epam.aidial.evaluation.data.db.model.MetricSetVisibility;
 import com.epam.aidial.evaluation.data.db.model.TestSuite;
 import com.epam.aidial.evaluation.data.db.model.TestSuiteMetricDefinition;
-import com.epam.aidial.evaluation.data.db.repository.MetricSetRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteMetricDefinitionRepository;
 import com.epam.aidial.evaluation.runner.dto.ValidationWarningCode;
 import com.epam.aidial.evaluation.runner.dto.ValidationWarningDto;
@@ -52,16 +51,10 @@ class TestSuiteMetricDefinitionServiceTest {
     private TestSuiteMetricDefinitionRepository repository;
 
     @Mock
-    private MetricSetRepository metricSetRepository;
-
-    @Mock
     private MetricSetService metricSetService;
 
     @Mock
     private MetricSetMetricDefinitionService setMetricDefinitionService;
-
-    @Mock
-    private MetricNameCollisionChecker collisionChecker;
 
     @Mock
     private MetricSetSuiteProvider suiteProvider;
@@ -82,12 +75,10 @@ class TestSuiteMetricDefinitionServiceTest {
     private TestSuiteMetricDefinitionService service;
 
     @Test
-    @DisplayName("Create locks the attached sets, appends to the suite's private set and returns the metric in context")
-    void create_appendsToPrivateSetAfterLockingAttachedSets() {
+    @DisplayName("Create appends to the suite's private set and returns the metric in context")
+    void create_appendsToPrivateSet() {
         final UUID metricId = UUID.randomUUID();
-        final UUID attachedPublic = UUID.randomUUID();
         TestSuiteMetricDefinitionRequestDto request = new TestSuiteMetricDefinitionRequestDto();
-        when(metricSetRepository.findAttachedSets(SUITE_ID)).thenReturn(List.of(set(attachedPublic)));
         when(metricSetService.findOrCreatePrivateSet(SUITE_ID, null)).thenReturn(set(SET_ID));
         when(setMetricDefinitionService.create(SET_ID, request))
                 .thenReturn(TestSuiteMetricDefinitionResponseDto.builder()
@@ -97,8 +88,7 @@ class TestSuiteMetricDefinitionServiceTest {
 
         TestSuiteMetricDefinitionResponseDto result = service.create(SUITE_ID, request, null);
 
-        var order = inOrder(collisionChecker, metricSetService, setMetricDefinitionService);
-        order.verify(collisionChecker).lockSets(List.of(attachedPublic));
+        var order = inOrder(metricSetService, setMetricDefinitionService);
         order.verify(metricSetService).findOrCreatePrivateSet(SUITE_ID, null);
         order.verify(setMetricDefinitionService).create(SET_ID, request);
         assertThat(result.getId()).isEqualTo(metricId);
@@ -108,7 +98,6 @@ class TestSuiteMetricDefinitionServiceTest {
     @DisplayName("A name collision aborts the create after the set step, so the surrounding transaction rolls it back")
     void create_collision_propagatesAndReturnsNothing() {
         TestSuiteMetricDefinitionRequestDto request = new TestSuiteMetricDefinitionRequestDto();
-        when(metricSetRepository.findAttachedSets(SUITE_ID)).thenReturn(List.of());
         when(metricSetService.findOrCreatePrivateSet(SUITE_ID, null)).thenReturn(set(SET_ID));
         doThrow(new MetricSetRuleException(MetricSetErrorCode.METRIC_NAME_COLLISION, "collision"))
                 .when(setMetricDefinitionService)

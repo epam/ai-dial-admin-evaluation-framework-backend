@@ -133,6 +133,9 @@ class TestSuiteRunServiceTest {
     private ScheduleRefResolver scheduleRefResolver;
 
     @Mock
+    private MetricNameCollisionChecker metricNameCollisionChecker;
+
+    @Mock
     private PlatformTransactionManager metaTransactionManager;
 
     private TestSuiteRunService service;
@@ -167,6 +170,7 @@ class TestSuiteRunServiceTest {
                 Optional.of(dialRouteTriggerClient),
                 Optional.of(dialAppProperties),
                 runDeletionService,
+                metricNameCollisionChecker,
                 scheduleRefResolver,
                 new ScheduledRunNameFormatter(),
                 metaTransactionManager);
@@ -298,6 +302,28 @@ class TestSuiteRunServiceTest {
             TestSuiteRun saved = savedRun();
             assertThat(saved.getScheduleId()).isNull();
             assertThat(saved.getTestRunName()).isEqualTo("Nightly");
+        }
+    }
+
+    @Nested
+    @DisplayName("createRun metric name guard")
+    class MetricNameGuard {
+
+        @Test
+        @DisplayName("refuses a run for a suite whose attached metric sets share a metric name")
+        void duplicateMetricNamesAcrossSets_refused() {
+            TestSuite suite = validBoundSuite();
+            suite.setSuiteType(SuiteType.DEPLOYMENT);
+            when(testSuiteRepository.findById(testSuiteId)).thenReturn(Optional.of(suite));
+            when(runnableTestCaseSelector.countRunnable(any(), any())).thenReturn(1L);
+            when(metricNameCollisionChecker.findDuplicateNames(testSuiteId)).thenReturn(List.of("faithfulness"));
+
+            assertThatThrownBy(() -> service.createRun(
+                            testSuiteId, RunConfigDto.builder().numberOfRuns(1).build()))
+                    .isInstanceOf(InvalidOperationException.class)
+                    .hasMessageContaining("faithfulness");
+
+            verify(testSuiteRunRepository, never()).save(any(TestSuiteRun.class));
         }
     }
 

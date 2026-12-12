@@ -121,6 +121,39 @@ class SuiteMetricContextValidatorTest {
     }
 
     @Test
+    @DisplayName("Metrics sharing a name, ignoring case, across the suite's sets are all flagged invalid")
+    void validateAll_duplicateNames_flaggedInvalid() {
+        TestSuite suite = TestSuite.builder().id(UUID.randomUUID()).build();
+        AggregatedMetricDefinition first = AggregatedMetricDefinition.builder()
+                .id(UUID.randomUUID())
+                .name("Faithfulness")
+                .build();
+        AggregatedMetricDefinition second = AggregatedMetricDefinition.builder()
+                .id(UUID.randomUUID())
+                .name("faithfulness")
+                .build();
+        AggregatedMetricDefinition other = AggregatedMetricDefinition.builder()
+                .id(UUID.randomUUID())
+                .name("Latency")
+                .build();
+        when(responseColumnUnionResolver.unionJson(suite)).thenReturn("[]");
+        when(metricDefinitionValidationService.validate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(ValidationResult.builder()
+                        .valid(true)
+                        .warnings(List.of())
+                        .build());
+
+        Map<UUID, ValidationResult> results = validator.validateAll(suite, List.of(first, second, other));
+
+        assertThat(results.get(first.getId()).isValid()).isFalse();
+        assertThat(results.get(second.getId()).isValid()).isFalse();
+        assertThat(results.get(first.getId()).getWarnings())
+                .singleElement()
+                .satisfies(w -> assertThat(w.getMessage()).contains("Faithfulness"));
+        assertThat(results.get(other.getId()).isValid()).isTrue();
+    }
+
+    @Test
     @DisplayName("Unreadable stored bindings are treated as no bindings instead of failing the read")
     void unreadableBindings_treatedAsEmpty() {
         AggregatedMetricDefinition metric = AggregatedMetricDefinition.builder()

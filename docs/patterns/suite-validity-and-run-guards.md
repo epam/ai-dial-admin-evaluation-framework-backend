@@ -10,6 +10,7 @@ Guard order:
 2. unbound
 3. config-invalid
 4. zero-runnable
-5. rate-limits
+5. duplicate metric names across the suite's attached Metric Sets (`MetricNameCollisionChecker.findDuplicateNames`; 409 `INVALID_OPERATION`; see [metric-sets](metric-sets.md))
+6. rate-limits
 
 Test-case **data** validation (`test_cases.is_valid`) is owned by the test-case domain + Phase 1 and is **never** triggered from suite validation.

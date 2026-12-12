@@ -85,6 +85,7 @@ public class TestSuiteRunService {
     private final Optional<DialRouteTriggerClient> dialRouteTriggerClient;
     private final Optional<DialAppProperties> dialAppProperties;
     private final RunDeletionService runDeletionService;
+    private final MetricNameCollisionChecker metricNameCollisionChecker;
     private final ScheduleRefResolver scheduleRefResolver;
     private final ScheduledRunNameFormatter scheduledRunNameFormatter;
 
@@ -133,6 +134,14 @@ public class TestSuiteRunService {
                 runnableTestCaseSelector.countRunnable(testSuite.getDatasetId(), testSuite.getTestCaseFilter());
         if (numberOfTestCases == 0) {
             throw new InvalidOperationException("Suite has no valid and enabled test cases");
+        }
+
+        // The cross-set metric name rule is only checked best-effort on write, so a concurrent write can leave a
+        // duplicate name behind; a suite in that state must not run.
+        final List<String> duplicateMetricNames = metricNameCollisionChecker.findDuplicateNames(testSuiteId);
+        if (!duplicateMetricNames.isEmpty()) {
+            throw new InvalidOperationException("Cannot create a run: metric name(s) " + duplicateMetricNames
+                    + " exist in more than one metric set attached to test suite " + testSuiteId);
         }
 
         runConfigValidator.validate(config);

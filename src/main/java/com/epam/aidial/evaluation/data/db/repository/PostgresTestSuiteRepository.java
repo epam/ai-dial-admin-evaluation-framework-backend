@@ -90,16 +90,6 @@ public class PostgresTestSuiteRepository implements TestSuiteRepository {
     }
 
     @Override
-    public boolean lockById(UUID id) {
-        return dsl.select(TEST_SUITES.ID)
-                .from(TEST_SUITES)
-                .where(TEST_SUITES.ID.eq(id.toString()))
-                .forUpdate()
-                .fetchOptional()
-                .isPresent();
-    }
-
-    @Override
     public List<TestSuite> findByIds(Collection<UUID> ids) {
         if (ids.isEmpty()) {
             return List.of();

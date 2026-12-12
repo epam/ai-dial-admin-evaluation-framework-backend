@@ -61,6 +61,10 @@ Status: **Implemented**
 - **WHEN** client calls `POST /api/v1/test-suites/{testSuiteId}/runs` for a config-valid, bound suite whose dataset has zero runnable test cases — because none are valid, or none match the suite's `testCaseFilter`
 - **THEN** system SHALL respond with HTTP 409 Conflict and error code `INVALID_OPERATION` with message "Suite has no valid and enabled test cases"; no run record SHALL be persisted and no async job SHALL be dispatched
 
+#### Scenario: Duplicate metric names across attached Metric Sets rejected
+- **WHEN** client calls `POST /api/v1/test-suites/{testSuiteId}/runs` for a runnable suite whose attached Metric Sets contain the same metric name, ignoring case (possible only through concurrent writes, since attach and metric writes check best-effort)
+- **THEN** system SHALL respond with HTTP 409 Conflict and error code `INVALID_OPERATION` naming the duplicated metric name(s); no run record SHALL be persisted and no async job SHALL be dispatched
+
 #### Scenario: MCP multi-turn guard precedes runnable count
 - **WHEN** a config-valid MCP suite's dataset contains any multi-turn case, even if that case is invalid or excluded by `testCaseFilter`
 - **THEN** run creation SHALL return HTTP 409 `INVALID_OPERATION` before counting runnable cases, without persisting a run

@@ -4,14 +4,14 @@
 - [x] 1.2 In the same migration add `tg_test_suite_metric_sets_private_guard` (lock set row; raise `P0001` `PRIVATE_METRIC_SET_ALREADY_ATTACHED` when a PRIVATE set is linked to another suite; lock the suite row and raise `P0001` `SUITE_ALREADY_HAS_PRIVATE_METRIC_SET` when the suite already has a different PRIVATE set).
 - [x] 1.3 Backfill: one PRIVATE set per suite with TSMDs, grouping its existing metrics (name `'METRIC_SET_' || id`), link it, add nullable `metric_set_id` to `test_suite_metric_definitions`, populate it, set `NOT NULL`, replace `uq_tsmd_suite_name` with a unique index on `(metric_set_id, LOWER(name))`, assert counts, drop `test_suite_id`.
 - [x] 1.4 Run `./gradlew generateJooq`, commit generated sources, register new tables in `JooqSchemaDriftTest`, update `docs/database-schema.md`.
-- [x] 1.5 Add `MetricSet` model, `MetricSetRecordMapper`, `MetricSetRepository` + Postgres impl (CRUD, `findByIdForUpdate`, locked multi-id fetch in id order, list with whitelists, attach/detach link ops, dependents), and rework `PostgresTestSuiteMetricDefinitionRepository` and `AggregatedMetricDefinition` queries to key by set and to join the link table for suite-level reads.
+- [x] 1.5 Add `MetricSet` model, `MetricSetRecordMapper`, `MetricSetRepository` + Postgres impl (CRUD, multi-id fetch in id order, list with whitelists, attach/detach link ops, dependents), and rework `PostgresTestSuiteMetricDefinitionRepository` and `AggregatedMetricDefinition` queries to key by set and to join the link table for suite-level reads.
 
 ## 2. Core services
 
 - [x] 2.1 Implement `MetricSetService` (`@Transactional("metaTransactionManager")`): create (PUBLIC, or PRIVATE with atomic attach), get, update with `If-Match`, delete rules, `AuthorResolver` and `Clock`.
-- [x] 2.2 Implement visibility transition and publish with row locks and binding-count rule; name-uniqueness handling.
+- [x] 2.2 Implement visibility transition and publish (optimistic `version`) and binding-count rule; name-uniqueness handling.
 - [x] 2.3 Move metric-definition CRUD into the set scope (`TestSuiteMetricDefinitionService` refactored or split with a set-scoped service), keeping hard validation (`MetricDefinitionValidationService`, `ConditionExpressionEvaluator`, `::` rule, version consistency).
-- [x] 2.4 Implement `MetricNameCollisionChecker` and call it on attach, metric write/rename and clone; lock all affected sets in id order; unit-test concurrency ordering.
+- [x] 2.4 Implement `MetricNameCollisionChecker` and call it on attach, metric write/rename and clone (best-effort, no locks); expose `findDuplicateNames` for the read-time flag and the `createRun` guard.
 - [x] 2.5 Implement `MetricSetQueryService` (read facade) and `MetricSetUsageChecker` (score-reference lookup for `METRIC_SET_METRIC_IN_USE`), with a provider component to break the `TestSuiteService` cycle.
 
 ## 3. Suite integration
@@ -20,7 +20,7 @@
 - [x] 3.2 Rework the alias `TestSuiteMetricDefinitionController` endpoints: union reads with `metricSetId`; create appends to the suite's private set (at most one; created silently when missing) after the collision check, in one transaction; update/delete work on any metric of the union, delegating to the set-scoped path (row lock, guards, version bump, dependents revalidation) for PUBLIC-set metrics; delete of the last metric of a PRIVATE set deletes the set; aggregated endpoints. Unit tests: first add creates the set, second add reuses it, add after publish creates a new one, add with only a PUBLIC set attached creates a private set, collision creates nothing, last delete removes the set.
 - [x] 3.3 Implement per-suite context validation (dataset schema plus the suite's response-column union: suite columns today, bound Request Config after `add-request-config-entity`); suite validity stays configuration-only as before (not affected by metric context validity); update `SuiteValidationService`, `MetricDefinitionValidationService` usage and `findAllEnabledAndValidAggregatedByTestSuiteId` to the union.
 - [x] 3.4 Update `ScoreReferenceValidator`, `OverallScoreDefinitionResolver` inputs and `SuiteScoreWarningsRefresher` to use the union and refresh all dependents on set mutations and attachment changes.
-- [x] 3.5 Implement dependent revalidation and destructive guards (`METRIC_SET_METRIC_IN_USE`, `METRIC_NAME_COLLISION`) on PUBLIC set edits, per-suite resilient, locks set then suites by id; suite delete removes link rows and PRIVATE sets.
+- [x] 3.5 Implement dependent revalidation and destructive guards (`METRIC_SET_METRIC_IN_USE`, `METRIC_NAME_COLLISION`) on PUBLIC set edits, per-suite resilient; suite delete removes link rows and PRIVATE sets.
 
 ## 4. Controllers, clone, detach
 
@@ -45,7 +45,7 @@
 
 ## 7. Documentation and specs
 
-- [x] 7.1 Add `docs/patterns/metric-sets.md` (many-to-many attachment, lock order, name collision rule, alias semantics) with an AGENTS.md Unique Patterns row; update `docs/key-packages.md`.
+- [x] 7.1 Add `docs/patterns/metric-sets.md` (many-to-many attachment, concurrency, name collision rule, alias semantics) with an AGENTS.md Unique Patterns row; update `docs/key-packages.md`.
 - [x] 7.2 Update `docs/design/entity-relationship-model.md` and `docs/database-schema.md`.
 - [x] 7.3 Sync delta specs into `openspec/specs/` (new `metric-sets` folder, additions to four existing specs) and update `openspec/specs/README.md` per the Spec Index Maintenance Policy.
 - [x] 7.4 Update AGENTS.md per AGENTS.md Maintenance guidelines (done: Unique Patterns table reflects Metric Sets).

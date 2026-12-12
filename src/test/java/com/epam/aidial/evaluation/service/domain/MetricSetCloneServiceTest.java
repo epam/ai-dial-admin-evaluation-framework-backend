@@ -150,14 +150,13 @@ class MetricSetCloneServiceTest {
     @DisplayName("detach rejects a PRIVATE set and a set that is not attached")
     void detach_privateOrNotAttached_isRejected() {
         when(suiteProvider.getSuite(suiteId)).thenReturn(null);
-        when(metricSetRepository.findAttachedSets(suiteId)).thenReturn(List.of());
-        when(collisionChecker.lockSets(any())).thenReturn(List.of(privateSet()));
+        when(metricSetRepository.findById(privateSetId)).thenReturn(java.util.Optional.of(privateSet()));
 
         assertThatThrownBy(() -> service.detach(suiteId, privateSetId, null))
                 .isInstanceOf(InvalidOperationException.class)
                 .hasMessageContaining("PRIVATE");
 
-        when(collisionChecker.lockSets(any())).thenReturn(List.of(publicSet()));
+        when(metricSetRepository.findById(publicSetId)).thenReturn(java.util.Optional.of(publicSet()));
         when(metricSetRepository.isAttached(suiteId, publicSetId)).thenReturn(false);
 
         assertThatThrownBy(() -> service.detach(suiteId, publicSetId, null))
@@ -172,7 +171,7 @@ class MetricSetCloneServiceTest {
     @DisplayName("cloneSet without bindToSuiteId creates a PUBLIC copy named '<source> (clone)' and leaves the source")
     void cloneSet_public_derivesName() {
         final MetricSet source = publicSet();
-        when(metricSetRepository.findByIdForUpdate(publicSetId)).thenReturn(java.util.Optional.of(source));
+        when(metricSetRepository.findById(publicSetId)).thenReturn(java.util.Optional.of(source));
         when(metricSetRepository.existsPublicByNameIgnoreCase("RAG quality (clone)"))
                 .thenReturn(false);
         when(metricSetRepository.create(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -193,7 +192,7 @@ class MetricSetCloneServiceTest {
     @Test
     @DisplayName("cloneSet counts up the derived name while a PUBLIC set already uses it")
     void cloneSet_public_countsUpOnNameClash() {
-        when(metricSetRepository.findByIdForUpdate(publicSetId)).thenReturn(java.util.Optional.of(publicSet()));
+        when(metricSetRepository.findById(publicSetId)).thenReturn(java.util.Optional.of(publicSet()));
         when(metricSetRepository.existsPublicByNameIgnoreCase("RAG quality (clone)"))
                 .thenReturn(true);
         when(metricSetRepository.existsPublicByNameIgnoreCase("RAG quality (clone 2)"))
@@ -209,8 +208,6 @@ class MetricSetCloneServiceTest {
     @DisplayName("cloneSet with bindToSuiteId merges into the suite's private set and returns it")
     void cloneSet_bound_mergesIntoPrivateSet() {
         when(metricSetRepository.findById(publicSetId)).thenReturn(java.util.Optional.of(publicSet()));
-        when(collisionChecker.lockSets(Set.of(publicSetId))).thenReturn(List.of(publicSet()));
-        when(metricSetRepository.findAttachedSets(suiteId)).thenReturn(List.of());
         when(metricSetRepository.findAttachedPrivateSet(suiteId)).thenReturn(java.util.Optional.empty());
         when(metricSetService.createPrivateSetFor(suiteId, "user")).thenReturn(privateSet());
         when(metricSetRepository.findById(privateSetId)).thenReturn(java.util.Optional.of(privateSet()));
@@ -285,7 +282,7 @@ class MetricSetCloneServiceTest {
         final UUID newSuiteId = UUID.randomUUID();
         final String sourcePrefix = "@ef/suites/" + suiteId + "/";
         final String targetPrefix = "@ef/suites/" + newSuiteId + "/";
-        when(collisionChecker.lockSets(List.of(publicSetId))).thenReturn(List.of(publicSet()));
+        when(metricSetRepository.findAllByIds(List.of(publicSetId))).thenReturn(List.of(publicSet()));
         when(metricSetService.createPrivateSetFor(newSuiteId, "author")).thenReturn(privateSet());
         final TestSuiteMetricDefinition withRef = metric("M1");
         withRef.setConfigBindings("[{\"value\":\"" + sourcePrefix + "cfg.json\"}]");
@@ -318,7 +315,7 @@ class MetricSetCloneServiceTest {
     @Test
     @DisplayName("applySuiteClone with a PUBLIC set that disappeared is a 404")
     void applySuiteClone_missingPublicSet_is404() {
-        when(collisionChecker.lockSets(List.of(publicSetId))).thenReturn(List.of());
+        when(metricSetRepository.findAllByIds(List.of(publicSetId))).thenReturn(List.of());
 
         assertThatThrownBy(() -> service.applySuiteClone(
                         new MetricSetCloneService.SuiteCloneSets(List.of(publicSetId), null),
@@ -334,8 +331,7 @@ class MetricSetCloneServiceTest {
 
     private void stubAttachedPublicSet() {
         when(suiteProvider.getSuite(suiteId)).thenReturn(null);
-        when(metricSetRepository.findAttachedSets(suiteId)).thenReturn(List.of(publicSet()));
-        when(collisionChecker.lockSets(any())).thenReturn(List.of(publicSet()));
+        when(metricSetRepository.findById(publicSetId)).thenReturn(java.util.Optional.of(publicSet()));
         when(metricSetRepository.isAttached(suiteId, publicSetId)).thenReturn(true);
         lenient()
                 .when(metricDefinitionRepository.findNamesByMetricSetIds(Set.of(publicSetId)))

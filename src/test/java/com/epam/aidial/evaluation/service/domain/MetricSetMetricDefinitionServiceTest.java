@@ -101,9 +101,8 @@ class MetricSetMetricDefinitionServiceTest {
     }
 
     @Test
-    @DisplayName(
-            "Create locks the affected sets, checks the name, stores the context-free validation, bumps the version")
-    void create_locksChecksSavesAndBumpsVersion() {
+    @DisplayName("Create checks the name, stores the context-free validation, bumps the version")
+    void create_checksSavesAndBumpsVersion() {
         stubValidSetAndVersion();
         TestSuiteMetricDefinition entity = new TestSuiteMetricDefinition();
         entity.setId(UUID.randomUUID());
@@ -115,12 +114,29 @@ class MetricSetMetricDefinitionServiceTest {
         service.create(SET_ID, request("Faithfulness"));
 
         var order = inOrder(collisionChecker, repository, metricSetRepository);
-        order.verify(collisionChecker).lockAffectedSets(SET_ID);
         order.verify(collisionChecker).assertNameFreeForWrite(SET_ID, "Faithfulness");
         order.verify(repository).save(entity);
         order.verify(metricSetRepository).bumpVersion(SET_ID);
         assertThat(entity.isValid()).isTrue();
         assertThat(entity.getValidationWarnings()).isEqualTo("[]");
+    }
+
+    @Test
+    @DisplayName("A PUBLIC set is not name-checked on write, so no dependent suite is queried")
+    void create_publicSet_nameNotChecked() {
+        stubValidSetAndVersion();
+        when(metricSetRepository.findById(SET_ID)).thenReturn(Optional.of(publicSet()));
+        TestSuiteMetricDefinition entity = new TestSuiteMetricDefinition();
+        entity.setId(UUID.randomUUID());
+        when(mapper.toEntityForSet(any(), any())).thenReturn(entity);
+        when(repository.save(entity)).thenReturn(entity);
+        when(repository.findByIdAndMetricSetId(entity.getId(), SET_ID)).thenReturn(Optional.of(entity));
+        when(warningsSerializer.serializeWarnings(any())).thenReturn("[]");
+
+        service.create(SET_ID, request("Faithfulness"));
+
+        verify(collisionChecker, never()).assertNameFreeForWrite(any(), any());
+        verify(repository).save(entity);
     }
 
     @Test
@@ -139,14 +155,14 @@ class MetricSetMetricDefinitionServiceTest {
     }
 
     @Test
-    @DisplayName("Create in an unknown set is a 404 before any validation or lock")
+    @DisplayName("Create in an unknown set is a 404 before any validation or name check")
     void create_unknownSet_notFound() {
         when(metricSetRepository.findById(SET_ID)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.create(SET_ID, request("Faithfulness")))
                 .isInstanceOf(EntityNotFoundException.class);
 
-        verify(collisionChecker, never()).lockAffectedSets(any());
+        verify(collisionChecker, never()).assertNameFreeForWrite(any(), any());
     }
 
     @Test
@@ -207,7 +223,6 @@ class MetricSetMetricDefinitionServiceTest {
 
         service.delete(SET_ID, id);
 
-        verify(collisionChecker).lockAffectedSets(SET_ID);
         verify(repository).deleteById(id);
         verify(metricSetRepository).bumpVersion(SET_ID);
         verify(metricSetRepository, never()).deleteById(any());
@@ -235,8 +250,8 @@ class MetricSetMetricDefinitionServiceTest {
     }
 
     @Test
-    @DisplayName("Locks are taken sets first, then the dependent suites, before the guard runs")
-    void delete_locksSetsThenSuitesBeforeGuard() {
+    @DisplayName("The in-use guard runs before the metric is deleted, then the dependents are refreshed")
+    void delete_guardsThenDeletesThenRefreshes() {
         final UUID id = UUID.randomUUID();
         when(metricSetRepository.findById(SET_ID)).thenReturn(Optional.of(publicSet()));
         TestSuiteMetricDefinition metric = new TestSuiteMetricDefinition();
@@ -245,11 +260,10 @@ class MetricSetMetricDefinitionServiceTest {
 
         service.delete(SET_ID, id);
 
-        var order = inOrder(collisionChecker, dependents, usageChecker, repository);
-        order.verify(collisionChecker).lockAffectedSets(SET_ID);
-        order.verify(dependents).lockSuites(SET_ID);
+        var order = inOrder(usageChecker, repository, dependents);
         order.verify(usageChecker).assertNotReferenced(SET_ID, java.util.Set.of("Faithfulness"));
         order.verify(repository).deleteById(id);
+        order.verify(dependents).refreshScoreWarnings(SET_ID);
     }
 
     @Test
@@ -313,7 +327,10 @@ class MetricSetMetricDefinitionServiceTest {
 
     private void stubValidSetAndVersion() {
         when(metricSetRepository.findById(SET_ID))
-                .thenReturn(Optional.of(MetricSet.builder().id(SET_ID).build()));
+                .thenReturn(Optional.of(MetricSet.builder()
+                        .id(SET_ID)
+                        .visibility(MetricSetVisibility.PRIVATE)
+                        .build()));
         when(metricDeclarationVersionRepository.findByIdAndMetricDeclarationId(VERSION_ID, DECLARATION_ID))
                 .thenReturn(Optional.of(new MetricDeclarationVersion()));
         when(metricDefinitionValidationService.validateWithoutSuiteContext(any(), any(), any(), any(), any()))

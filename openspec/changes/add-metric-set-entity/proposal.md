@@ -38,6 +38,6 @@ Implemented vs Planned: everything is **Planned**. Out of scope: moving the over
 - **New code:** `MetricSet` model, repository, `MetricSetRecordMapper`, `MetricSetService`, `MetricSetQueryService`, `MetricSetCloneService`, `MetricSetController`, DTOs and mapper, `MetricNameCollisionChecker`, `MetricSetUsageChecker`.
 - **Changed code:** `TestSuiteMetricDefinitionService` and repository, `TestSuiteMetricDefinitionController` (alias), `TestSuiteService`, `TestSuiteCloneService`, `SuiteValidationService`, `ScoreReferenceValidator`, `SuiteScoreWarningsRefresher`, `TestSuiteEvaluationJob` (TSMD read), `MetricDefinitionValidationService`.
 - **APIs:** new `/api/v1/metric-sets/**`, `PUT /api/v1/test-suites/{id}/metric-sets`, `POST /api/v1/test-suites/{id}/metric-sets/{setId}/detach`; additive `metricSetIds` on suite DTOs.
-- **Dependencies:** none. This change can be implemented before `add-request-config-entity`; response columns are read from the suite until that change moves them into the Request Config. Lock order is metric-set rows first, then suite rows.
-- **Risks:** name-collision races across sets attached to the same suite; lock ordering (set rows, then suites in id order); backfill breadth; score references resolving over a changing union.
+- **Dependencies:** none. This change can be implemented before `add-request-config-entity`; response columns are read from the suite until that change moves them into the Request Config.
+- **Risks:** name-collision races across sets attached to the same suite; backfill breadth; score references resolving over a changing union.
 - **Test plan:** unit tests, `MetricSetFunctionalTests` nested in `PostgresFunctionalTests`, a backfill test, `LayeredArchitectureTest`, run regression on metric computation.

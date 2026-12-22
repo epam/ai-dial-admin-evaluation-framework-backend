@@ -47,7 +47,7 @@ public class McpProtocolVersionFallbackResolver {
     }
 
     private static Throwable nextCause(Throwable current) {
-        Throwable cause = current.getCause();
+        final Throwable cause = current.getCause();
         return cause == current ? null : cause;
     }
 
@@ -64,10 +64,10 @@ public class McpProtocolVersionFallbackResolver {
     }
 
     private static List<String> parseSupportedVersions(String message) {
-        List<String> versions = new ArrayList<>();
-        Matcher list = SUPPORTED_VERSIONS.matcher(message);
+        final List<String> versions = new ArrayList<>();
+        final Matcher list = SUPPORTED_VERSIONS.matcher(message);
         if (list.find()) {
-            Matcher value = QUOTED_STRING.matcher(list.group(1));
+            final Matcher value = QUOTED_STRING.matcher(list.group(1));
             while (value.find()) {
                 versions.add(value.group(1));
             }

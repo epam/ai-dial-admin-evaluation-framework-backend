@@ -23,7 +23,6 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -53,8 +52,6 @@ public class McpToolInvoker {
             client = openInitializedClient(deploymentId, credential, transport);
             return client.callTool(
                     CallToolRequest.builder(toolName).arguments(arguments).build());
-        } catch (McpInvocationException e) {
-            throw e;
         } catch (Exception e) { // MCP SDK boundary: reactor block() and transport throw diverse exception types
             throw mapException(e);
         } finally {
@@ -67,8 +64,6 @@ public class McpToolInvoker {
         try {
             client = openInitializedClient(deploymentId, credential, transport);
             return client.listTools().tools();
-        } catch (McpInvocationException e) {
-            throw e;
         } catch (Exception e) { // MCP SDK boundary: reactor block() and transport throw diverse exception types
             throw mapException(e);
         } finally {
@@ -86,33 +81,37 @@ public class McpToolInvoker {
         if (transport == McpTransport.SSE) {
             return initializeOrClose(createSseClient(deploymentId, credential));
         }
-        HttpClientStreamableHttpTransport firstTransport = buildStreamableTransport(deploymentId, credential, null);
+        final HttpClientStreamableHttpTransport firstTransport =
+                buildStreamableTransport(deploymentId, credential, null);
         try {
             return initializeOrClose(buildClient(firstTransport));
         } catch (RuntimeException e) { // MCP SDK boundary: reactor block() and transport throw diverse exception types
-            List<String> offered = firstTransport.protocolVersions();
-            String rejected = Collections.max(offered);
-            Optional<String> fallback = fallbackResolver.resolve(e, offered, rejected);
-            if (fallback.isEmpty()) {
-                throw e;
-            }
+            final List<String> offered = firstTransport.protocolVersions();
+            final String rejected = Collections.max(offered);
+            final String fallback =
+                    fallbackResolver.resolve(e, offered, rejected).orElseThrow(() -> e);
             log.info(
                     "MCP deployment {} rejected protocol version {}, retrying initialize with {}",
                     deploymentId,
                     rejected,
-                    fallback.get());
-            try {
-                return initializeOrClose(
-                        buildClient(buildStreamableTransport(deploymentId, credential, fallback.get())));
-            } catch (RuntimeException retryError) { // MCP SDK boundary: transport throws diverse exception types
-                log.warn(
-                        "MCP deployment {} failed to initialize with fallback protocol version {}: {}",
-                        deploymentId,
-                        fallback.get(),
-                        retryError.getMessage(),
-                        retryError);
-                throw retryError;
-            }
+                    fallback);
+            return retryInitialize(deploymentId, credential, fallback, e);
+        }
+    }
+
+    private McpSyncClient retryInitialize(
+            String deploymentId, CallerCredential credential, String fallback, RuntimeException firstError) {
+        try {
+            return initializeOrClose(buildClient(buildStreamableTransport(deploymentId, credential, fallback)));
+        } catch (RuntimeException retryError) { // MCP SDK boundary: transport throws diverse exception types
+            retryError.addSuppressed(firstError);
+            log.warn(
+                    "MCP deployment {} failed to initialize with fallback protocol version {}: {}",
+                    deploymentId,
+                    fallback,
+                    retryError.getMessage(),
+                    retryError);
+            throw retryError;
         }
     }
 
@@ -131,11 +130,11 @@ public class McpToolInvoker {
         // HttpClientStreamableHttpTransport resolves the endpoint against the base URI using
         // standard URI resolution. The base must be the DIAL Core root URL, and the endpoint
         // must be the absolute path — otherwise Java URI.resolve() discards the toolset path.
-        HttpClient.Builder httpClientBuilder = HttpClient.newBuilder()
+        final HttpClient.Builder httpClientBuilder = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofMillis(configuration.getConnectTimeoutMs()));
 
-        HttpClientStreamableHttpTransport.Builder builder = HttpClientStreamableHttpTransport.builder(
+        final HttpClientStreamableHttpTransport.Builder builder = HttpClientStreamableHttpTransport.builder(
                         configuration.getMcpProxyBaseUrl())
                 .endpoint(buildMcpEndpoint(deploymentId))
                 .clientBuilder(httpClientBuilder)

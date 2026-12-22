@@ -35,6 +35,7 @@ import org.jooq.TableOptions;
 import org.jooq.UniqueKey;
 import org.jooq.impl.DSL;
 import org.jooq.impl.Internal;
+import org.jooq.impl.LazySchema;
 import org.jooq.impl.SQLDataType;
 import org.jooq.impl.TableImpl;
 
@@ -121,7 +122,7 @@ public class RunMetricSnapshots extends TableImpl<RunMetricSnapshotsRecord> {
     }
 
     private RunMetricSnapshots(Name alias, Table<RunMetricSnapshotsRecord> aliased, Field<?>[] parameters, Condition where) {
-        super(alias, null, aliased, parameters, DSL.comment(""), TableOptions.table(), where);
+        super(alias, aliased == null ? new LazySchema(DSL.name("meta"), DSL.comment(""), () -> Meta.META) : null, aliased, parameters, DSL.comment(""), TableOptions.table(), where);
     }
 
     /**
@@ -174,7 +175,7 @@ public class RunMetricSnapshots extends TableImpl<RunMetricSnapshotsRecord> {
 
         @Override
         public RunMetricSnapshotsPath as(Table<?> alias) {
-            return new RunMetricSnapshotsPath(alias.getQualifiedName(), this);
+            return new RunMetricSnapshotsPath(alias.getUnqualifiedName(), this);
         }
     }
 
@@ -223,7 +224,7 @@ public class RunMetricSnapshots extends TableImpl<RunMetricSnapshotsRecord> {
 
     @Override
     public RunMetricSnapshots as(Table<?> alias) {
-        return new RunMetricSnapshots(alias.getQualifiedName(), this);
+        return new RunMetricSnapshots(alias.getUnqualifiedName(), this);
     }
 
     /**

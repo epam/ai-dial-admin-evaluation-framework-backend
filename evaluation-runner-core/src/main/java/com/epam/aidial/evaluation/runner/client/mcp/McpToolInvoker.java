@@ -7,6 +7,7 @@ import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientSseClientTransport;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import io.modelcontextprotocol.json.schema.JsonSchemaValidator;
+import io.modelcontextprotocol.spec.McpClientTransport;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -19,8 +20,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -37,6 +40,7 @@ public class McpToolInvoker {
     private static final String CLIENT_VERSION = "1.0.0";
 
     private final McpClientConfiguration configuration;
+    private final McpProtocolVersionFallbackResolver fallbackResolver;
 
     public CallToolResult callTool(
             String deploymentId,
@@ -44,9 +48,9 @@ public class McpToolInvoker {
             Map<String, Object> arguments,
             CallerCredential credential,
             McpTransport transport) {
-        McpSyncClient client = createClient(deploymentId, credential, transport);
+        McpSyncClient client = null;
         try {
-            client.initialize();
+            client = openInitializedClient(deploymentId, credential, transport);
             return client.callTool(
                     CallToolRequest.builder(toolName).arguments(arguments).build());
         } catch (McpInvocationException e) {
@@ -59,9 +63,9 @@ public class McpToolInvoker {
     }
 
     public List<McpSchema.Tool> listTools(String deploymentId, CallerCredential credential, McpTransport transport) {
-        McpSyncClient client = createClient(deploymentId, credential, transport);
+        McpSyncClient client = null;
         try {
-            client.initialize();
+            client = openInitializedClient(deploymentId, credential, transport);
             return client.listTools().tools();
         } catch (McpInvocationException e) {
             throw e;
@@ -72,14 +76,58 @@ public class McpToolInvoker {
         }
     }
 
-    private McpSyncClient createClient(String deploymentId, CallerCredential credential, McpTransport transport) {
+    /**
+     * Creates a client and runs {@code initialize}. For streamable HTTP, a 400 whose body lists
+     * {@code supported} protocol versions triggers exactly one retry on a new client offering only the
+     * newest version that both the server and the SDK support. Any other failure is rethrown.
+     */
+    private McpSyncClient openInitializedClient(
+            String deploymentId, CallerCredential credential, McpTransport transport) {
         if (transport == McpTransport.SSE) {
-            return createSseClient(deploymentId, credential);
+            return initializeOrClose(createSseClient(deploymentId, credential));
         }
-        return createStreamableHttpClient(deploymentId, credential);
+        HttpClientStreamableHttpTransport firstTransport = buildStreamableTransport(deploymentId, credential, null);
+        try {
+            return initializeOrClose(buildClient(firstTransport));
+        } catch (RuntimeException e) { // MCP SDK boundary: reactor block() and transport throw diverse exception types
+            List<String> offered = firstTransport.protocolVersions();
+            String rejected = Collections.max(offered);
+            Optional<String> fallback = fallbackResolver.resolve(e, offered, rejected);
+            if (fallback.isEmpty()) {
+                throw e;
+            }
+            log.info(
+                    "MCP deployment {} rejected protocol version {}, retrying initialize with {}",
+                    deploymentId,
+                    rejected,
+                    fallback.get());
+            try {
+                return initializeOrClose(
+                        buildClient(buildStreamableTransport(deploymentId, credential, fallback.get())));
+            } catch (RuntimeException retryError) { // MCP SDK boundary: transport throws diverse exception types
+                log.warn(
+                        "MCP deployment {} failed to initialize with fallback protocol version {}: {}",
+                        deploymentId,
+                        fallback.get(),
+                        retryError.getMessage(),
+                        retryError);
+                throw retryError;
+            }
+        }
     }
 
-    private McpSyncClient createStreamableHttpClient(String deploymentId, CallerCredential credential) {
+    private static McpSyncClient initializeOrClose(McpSyncClient client) {
+        try {
+            client.initialize();
+            return client;
+        } catch (RuntimeException e) { // MCP SDK boundary: reactor block() and transport throw diverse exception types
+            closeQuietly(client);
+            throw e;
+        }
+    }
+
+    private HttpClientStreamableHttpTransport buildStreamableTransport(
+            String deploymentId, CallerCredential credential, String protocolVersion) {
         // HttpClientStreamableHttpTransport resolves the endpoint against the base URI using
         // standard URI resolution. The base must be the DIAL Core root URL, and the endpoint
         // must be the absolute path — otherwise Java URI.resolve() discards the toolset path.
@@ -87,15 +135,20 @@ public class McpToolInvoker {
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofMillis(configuration.getConnectTimeoutMs()));
 
-        HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport.builder(
+        HttpClientStreamableHttpTransport.Builder builder = HttpClientStreamableHttpTransport.builder(
                         configuration.getMcpProxyBaseUrl())
                 .endpoint(buildMcpEndpoint(deploymentId))
                 .clientBuilder(httpClientBuilder)
                 .addHttpRequestCustomizer(
                         (requestBuilder, _, _, _, _) -> applyCredentialHeader(requestBuilder, credential)
-                                .timeout(Duration.ofMillis(configuration.getReadTimeoutMs())))
-                .build();
+                                .timeout(Duration.ofMillis(configuration.getReadTimeoutMs())));
+        if (protocolVersion != null) {
+            builder.supportedProtocolVersions(List.of(protocolVersion));
+        }
+        return builder.build();
+    }
 
+    private static McpSyncClient buildClient(McpClientTransport transport) {
         return McpClient.sync(transport)
                 .clientInfo(Implementation.builder(CLIENT_NAME, CLIENT_VERSION).build())
                 .capabilities(ClientCapabilities.builder().build())
@@ -115,11 +168,7 @@ public class McpToolInvoker {
                         .timeout(Duration.ofMillis(configuration.getReadTimeoutMs())))
                 .build();
 
-        return McpClient.sync(transport)
-                .clientInfo(Implementation.builder(CLIENT_NAME, CLIENT_VERSION).build())
-                .capabilities(ClientCapabilities.builder().build())
-                .jsonSchemaValidator(noOpSchemaValidator())
-                .build();
+        return buildClient(transport);
     }
 
     /**

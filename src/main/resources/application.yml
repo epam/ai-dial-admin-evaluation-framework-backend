@@ -334,7 +334,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus,metrics
+        include: prometheus
   endpoint:
     health:
       show-details: when_authorized

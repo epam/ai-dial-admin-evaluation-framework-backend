@@ -99,13 +99,13 @@ The structure of this document — the six-column schema, the four-term `Require
 
 | Property | Environment Variable | Default | Required | Applied when | Description |
 |---|---|---|---|---|---|
-| `management.server.port` | `MANAGEMENT_SERVER_PORT` | `9464` | No | - | Separate HTTP port serving the Actuator endpoints. Actuator is not reachable on `server.port`. |
-| `management.endpoints.web.exposure.include` | `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE` | `health,info,prometheus,metrics` | No | - | Comma-separated list of Spring Boot Actuator endpoints exposed over HTTP. |
-| `management.endpoint.health.show-details` | `MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS` | `when_authorized` | No | - | Visibility of detailed health data (`never`, `when_authorized`, `always`). |
+| `management.server.port` | `MANAGEMENT_SERVER_PORT` | `9464` | No | - | Separate HTTP port serving the Actuator endpoints. Actuator is not reachable on `server.port`. Must differ from `server.port`: the Prometheus endpoint requires no authentication, so sharing the port would publish metrics on the application port. |
+| `management.endpoints.web.exposure.include` | `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE` | `prometheus` | No | - | Comma-separated list of Spring Boot Actuator endpoints exposed over HTTP. With `config.rest.security.mode=oidc`, only `prometheus` is reachable; any other endpoint added here is still denied. |
+| `management.endpoint.health.show-details` | `MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS` | `when_authorized` | No | see description | Visibility of detailed health data (`never`, `when_authorized`, `always`). Applies only when `management.endpoints.web.exposure.include` contains `health`. |
 | `management.health.db.enabled` | `MANAGEMENT_HEALTH_DB_ENABLED` | `true` | No | - | Enables the datasource health indicators (`database`, `analyticsDatabase`). |
-| `management.health.group.readiness.include` | `MANAGEMENT_HEALTH_GROUP_READINESS_INCLUDE` | `dialFileStorage,database,analyticsDatabase` | No | - | Health indicators that make up the `readiness` group (`/actuator/health/readiness`). |
+| `management.health.group.readiness.include` | `MANAGEMENT_HEALTH_GROUP_READINESS_INCLUDE` | `dialFileStorage,database,analyticsDatabase` | No | see description | Health indicators that make up the `readiness` group (`/actuator/health/readiness`). Applies only when `management.endpoints.web.exposure.include` contains `health`. |
 
-**Available endpoints** (when exposed, on `management.server.port`): `GET /actuator/health` (application readiness — includes `dialFileStorage`, `database`, `analyticsDatabase` health indicators), `GET /actuator/info`, `GET /actuator/prometheus`, `GET /actuator/metrics`.
+**Available endpoints** (on `management.server.port`): `GET /actuator/prometheus` only, without authentication in every security mode — restrict network access to the port to the Prometheus scraper. For liveness/readiness probes use `/api/v1/health/live` and `/api/v1/health/ready` on `server.port`. `health` (including the `readiness` group with the `dialFileStorage`, `database`, `analyticsDatabase` indicators), `info` and `metrics` are not exposed by default and can be opted in only with `config.rest.security.mode=none`.
 
 ### 2.3 OpenAPI
 
@@ -392,7 +392,7 @@ Spring multipart upload limits must be sized to accept the configured per-file c
 | `spring.servlet.multipart.max-file-size` | `SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE` | `50MB` | No | - | Spring-level maximum size of a single multipart part. Must be greater than or equal to `dial.file-storage.max-file-size-bytes`. |
 | `spring.servlet.multipart.max-request-size` | `SPRING_SERVLET_MULTIPART_MAX_REQUEST_SIZE` | `55MB` | No | - | Spring-level maximum total multipart request size. |
 
-When `dial.file-storage.*` is configured and the bucket is successfully discovered, the `/actuator/health` readiness group reports the `dialFileStorage` indicator as `UP`; otherwise it reports `DOWN` and blocks readiness.
+When `dial.file-storage.*` is configured and the bucket is successfully discovered, the `dialFileStorage` indicator of the actuator `readiness` health group is `UP`; otherwise it is `DOWN`. The actuator `health` endpoint is not exposed by default (see [Actuator](#22-actuator)).
 
 ### 5.4 DIAL MCP Client
 

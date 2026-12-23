@@ -19,8 +19,8 @@ buildscript {
         classpath "io.zonky.test:embedded-postgres:${embedded_postgres_version}"
         classpath "org.flywaydb:flyway-core:${flyway_version}"
         classpath "org.flywaydb:flyway-database-postgresql:${flyway_version}"
-        // Match the jOOQ runtime version managed by Spring Boot 4.2.0.
-        classpath 'org.jooq:jooq-codegen:3.21.9'
+        // Match the jOOQ runtime version managed by Spring Boot 4.2.1.
+        classpath 'org.jooq:jooq-codegen:3.21.10'
         classpath "org.postgresql:postgresql:${pg_version}"
     }
 }
@@ -29,7 +29,7 @@ plugins {
     id 'java'
     id 'checkstyle'
     id 'io.freefair.lombok' version '9.8.2'
-    id 'org.springframework.boot' version '4.2.0'
+    id 'org.springframework.boot' version '4.2.1'
     id 'com.diffplug.spotless' version '8.10.4'
 }
 
@@ -99,7 +99,7 @@ repositories {
 
 dependencies {
     implementation platform(SpringBootPlugin.BOM_COORDINATES)
-    // Boot 4.2.0 manages Jackson 2.21.8 / 3.1.8; retain the patched 2.22.x / 3.2.x
+    // Boot 4.2.1 manages Jackson 2.21.9 / 3.1.9; retain the patched 2.22.x / 3.2.x
     // BOMs for CVE-2026-68497 (unbounded numeric parsing CPU DoS) and the fixes below.
     // 2.22.2 is vulnerable to CVE-2026-89407 (regex backtracking DoS) and CVE-2026-89425 (unbounded StringBuilder).
     // 2.22.x line CVE-2026-91776/91777 (cache growth, forward-reference completion) in databind.

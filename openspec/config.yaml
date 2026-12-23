@@ -6,7 +6,7 @@ context: |
 
   # Tech Stack
   - Java 25
-  - Spring Boot 4.2.0
+  - Spring Boot 4.2.1
   - Build: Gradle 9.9.3
   - Database: PostgreSQL via JDBC only (NO JPA/Hibernate)
   - Migrations: Flyway (src/main/resources/db/migration/POSTGRES/), naming: V{major}.{minor}__{Description}.sql for SQL,

@@ -105,7 +105,6 @@ public class SecurityConfiguration {
     @Order(1)
     public SecurityFilterChain prometheusSecurityFilterChain(HttpSecurity http) {
         return http.securityMatcher(EndpointRequest.to("prometheus"))
-                .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(HttpMethod.GET)
                         .permitAll()

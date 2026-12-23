@@ -37,6 +37,7 @@ import org.jooq.TableOptions;
 import org.jooq.UniqueKey;
 import org.jooq.impl.DSL;
 import org.jooq.impl.Internal;
+import org.jooq.impl.LazySchema;
 import org.jooq.impl.SQLDataType;
 import org.jooq.impl.TableImpl;
 
@@ -137,7 +138,7 @@ public class TestSuiteMetricDefinitions extends TableImpl<TestSuiteMetricDefinit
     }
 
     private TestSuiteMetricDefinitions(Name alias, Table<TestSuiteMetricDefinitionsRecord> aliased, Field<?>[] parameters, Condition where) {
-        super(alias, null, aliased, parameters, DSL.comment(""), TableOptions.table(), where);
+        super(alias, aliased == null ? new LazySchema(DSL.name("meta"), DSL.comment(""), () -> Meta.META) : null, aliased, parameters, DSL.comment(""), TableOptions.table(), where);
     }
 
     /**
@@ -192,7 +193,7 @@ public class TestSuiteMetricDefinitions extends TableImpl<TestSuiteMetricDefinit
 
         @Override
         public TestSuiteMetricDefinitionsPath as(Table<?> alias) {
-            return new TestSuiteMetricDefinitionsPath(alias.getQualifiedName(), this);
+            return new TestSuiteMetricDefinitionsPath(alias.getUnqualifiedName(), this);
         }
     }
 
@@ -266,7 +267,7 @@ public class TestSuiteMetricDefinitions extends TableImpl<TestSuiteMetricDefinit
 
     @Override
     public TestSuiteMetricDefinitions as(Table<?> alias) {
-        return new TestSuiteMetricDefinitions(alias.getQualifiedName(), this);
+        return new TestSuiteMetricDefinitions(alias.getUnqualifiedName(), this);
     }
 
     /**

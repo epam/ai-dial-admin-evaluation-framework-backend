@@ -23,7 +23,7 @@ class McpToolInvokerTest {
     @BeforeEach
     void setUp() {
         config = mock(McpClientConfiguration.class);
-        invoker = new McpToolInvoker(config);
+        invoker = new McpToolInvoker(config, new McpProtocolVersionFallbackResolver());
     }
 
     @Nested

@@ -35,6 +35,7 @@ import org.jooq.TableOptions;
 import org.jooq.UniqueKey;
 import org.jooq.impl.DSL;
 import org.jooq.impl.Internal;
+import org.jooq.impl.LazySchema;
 import org.jooq.impl.SQLDataType;
 import org.jooq.impl.TableImpl;
 
@@ -110,7 +111,7 @@ public class TestCases extends TableImpl<TestCasesRecord> {
     }
 
     private TestCases(Name alias, Table<TestCasesRecord> aliased, Field<?>[] parameters, Condition where) {
-        super(alias, null, aliased, parameters, DSL.comment(""), TableOptions.table(), where);
+        super(alias, aliased == null ? new LazySchema(DSL.name("meta"), DSL.comment(""), () -> Meta.META) : null, aliased, parameters, DSL.comment(""), TableOptions.table(), where);
     }
 
     /**
@@ -163,7 +164,7 @@ public class TestCases extends TableImpl<TestCasesRecord> {
 
         @Override
         public TestCasesPath as(Table<?> alias) {
-            return new TestCasesPath(alias.getQualifiedName(), this);
+            return new TestCasesPath(alias.getUnqualifiedName(), this);
         }
     }
 
@@ -211,7 +212,7 @@ public class TestCases extends TableImpl<TestCasesRecord> {
 
     @Override
     public TestCases as(Table<?> alias) {
-        return new TestCases(alias.getQualifiedName(), this);
+        return new TestCases(alias.getUnqualifiedName(), this);
     }
 
     /**

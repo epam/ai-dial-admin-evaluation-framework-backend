@@ -29,6 +29,7 @@ import org.jooq.TableOptions;
 import org.jooq.UniqueKey;
 import org.jooq.impl.DSL;
 import org.jooq.impl.Internal;
+import org.jooq.impl.LazySchema;
 import org.jooq.impl.SQLDataType;
 import org.jooq.impl.TableImpl;
 
@@ -99,7 +100,7 @@ public class MetricScoreResult extends TableImpl<MetricScoreResultRecord> {
     }
 
     private MetricScoreResult(Name alias, Table<MetricScoreResultRecord> aliased, Field<?>[] parameters, Condition where) {
-        super(alias, null, aliased, parameters, DSL.comment(""), TableOptions.table(), where);
+        super(alias, aliased == null ? new LazySchema(DSL.name("analytics"), DSL.comment(""), () -> Analytics.ANALYTICS) : null, aliased, parameters, DSL.comment(""), TableOptions.table(), where);
     }
 
     /**
@@ -152,7 +153,7 @@ public class MetricScoreResult extends TableImpl<MetricScoreResultRecord> {
 
     @Override
     public MetricScoreResult as(Table<?> alias) {
-        return new MetricScoreResult(alias.getQualifiedName(), this);
+        return new MetricScoreResult(alias.getUnqualifiedName(), this);
     }
 
     /**

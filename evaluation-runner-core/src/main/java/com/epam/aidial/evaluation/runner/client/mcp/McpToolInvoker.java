@@ -74,9 +74,20 @@ public class McpToolInvoker {
     /**
      * Creates a client and runs {@code initialize}. For streamable HTTP, a 400 whose body lists
      * {@code supported} protocol versions triggers exactly one retry on a new client offering only the
-     * newest version that both the server and the SDK support. Any other failure is rethrown.
+     * newest version that both the server and the SDK support. Any other failure is rethrown. A failed
+     * first attempt that the retry recovers is not logged as an error; only the overall failure is.
      */
     private McpSyncClient openInitializedClient(
+            String deploymentId, CallerCredential credential, McpTransport transport) {
+        try {
+            return initializeWithFallback(deploymentId, credential, transport);
+        } catch (RuntimeException e) { // MCP SDK boundary: reactor block() and transport throw diverse exception types
+            log.warn("MCP deployment {} failed to initialize: {}", deploymentId, e.getMessage(), e);
+            throw e;
+        }
+    }
+
+    private McpSyncClient initializeWithFallback(
             String deploymentId, CallerCredential credential, McpTransport transport) {
         if (transport == McpTransport.SSE) {
             return initializeOrClose(createSseClient(deploymentId, credential));
@@ -105,12 +116,6 @@ public class McpToolInvoker {
             return initializeOrClose(buildClient(buildStreamableTransport(deploymentId, credential, fallback)));
         } catch (RuntimeException retryError) { // MCP SDK boundary: transport throws diverse exception types
             retryError.addSuppressed(firstError);
-            log.warn(
-                    "MCP deployment {} failed to initialize with fallback protocol version {}: {}",
-                    deploymentId,
-                    fallback,
-                    retryError.getMessage(),
-                    retryError);
             throw retryError;
         }
     }
@@ -120,7 +125,6 @@ public class McpToolInvoker {
             client.initialize();
             return client;
         } catch (RuntimeException e) { // MCP SDK boundary: reactor block() and transport throw diverse exception types
-            log.warn("MCP client failed to initialize: {}", e.getMessage(), e);
             closeQuietly(client);
             throw e;
         }

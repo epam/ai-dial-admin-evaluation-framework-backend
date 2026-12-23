@@ -601,7 +601,9 @@ public class PostgresFunctionalTests extends FunctionalTests {
                 "providers.test.audiences[0]=test-audience",
                 "providers.test.roleClaims[0]=roles",
                 "providers.test.allowedRoles[0]=admin",
-                "providers.test.principalClaim=sub"
+                "providers.test.principalClaim=sub",
+                // Wider than the default, so the tests prove security (not exposure) blocks the others.
+                "management.endpoints.web.exposure.include=health,info,prometheus,metrics"
             })
     class OidcStartupTests extends OidcSecurityStartupSmokeTest {}
 

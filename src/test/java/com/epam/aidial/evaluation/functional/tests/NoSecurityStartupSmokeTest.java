@@ -4,11 +4,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 @DisplayName("Startup smoke tests (security mode: none)")
 public abstract class NoSecurityStartupSmokeTest extends BaseFunctionalTest {
+
+    @LocalManagementPort
+    private int managementPort;
 
     @Test
     @DisplayName("Should expose OpenAPI and public health endpoints")
@@ -38,5 +44,28 @@ public abstract class NoSecurityStartupSmokeTest extends BaseFunctionalTest {
                 restTemplate.getForEntity(apiUrl("/metric-declarations?page=0&size=1"), String.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    @DisplayName("Should expose Prometheus metrics on the management port by default")
+    void shouldExposePrometheusByDefault() {
+        ResponseEntity<String> response =
+                restTemplate.getForEntity(managementUrl("/actuator/prometheus"), String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).contains("jvm_memory_used_bytes");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/actuator/health", "/actuator/info", "/actuator/metrics"})
+    @DisplayName("Should not expose other actuator endpoints by default")
+    void shouldNotExposeOtherActuatorEndpointsByDefault(String path) {
+        ResponseEntity<String> response = restTemplate.getForEntity(managementUrl(path), String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    private String managementUrl(String path) {
+        return "http://localhost:" + managementPort + path;
     }
 }

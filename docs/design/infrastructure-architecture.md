@@ -102,9 +102,9 @@ the run. [dial-app-mode](../patterns/dial-app-mode.md)
 
 - **Single Docker image** (multi-stage: Gradle 9.9.3/JDK 25 build → Amazon Corretto 25 Alpine runtime,
   non-root `appuser`), entrypoint passes `JAVA_OPTS`/`DEBUG_OPTS`; optional system CA import.
-- **Ports**: `8080` application, `9464` management (actuator `health`, `info`, `prometheus`, `metrics`).
-- **Probes**: `/api/v1/health/live` and `/api/v1/health/ready` on 8080 are static (no dependency checks);
-  the actuator readiness group on 9464 checks `dialFileStorage`, `database`, `analyticsDatabase`.
+- **Ports**: `8080` application, `9464` management (actuator `prometheus` only, unauthenticated).
+- **Probes**: `/api/v1/health/live` and `/api/v1/health/ready` on 8080 are static (no dependency checks).
+  The actuator readiness group (`dialFileStorage`, `database`, `analyticsDatabase`) is not exposed by default.
   Docker `HEALTHCHECK` hits `/api/v1/health`.
 - **Datasources**: per DB `datasource.{meta|analytics}.auth.type` = `basic` (user/password) or `azure`
   (short-lived Azure AD tokens).

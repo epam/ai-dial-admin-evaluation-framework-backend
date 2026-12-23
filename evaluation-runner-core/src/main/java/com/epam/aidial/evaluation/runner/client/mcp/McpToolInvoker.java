@@ -120,6 +120,7 @@ public class McpToolInvoker {
             client.initialize();
             return client;
         } catch (RuntimeException e) { // MCP SDK boundary: reactor block() and transport throw diverse exception types
+            log.warn("MCP client failed to initialize: {}", e.getMessage(), e);
             closeQuietly(client);
             throw e;
         }

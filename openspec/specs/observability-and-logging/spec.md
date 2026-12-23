@@ -208,13 +208,26 @@ Status: **Implemented**
 - **THEN** the `traceparent` field SHALL be absent from the error JSON body (serialized as null, omitted via `@JsonInclude(NON_NULL)`)
 
 ### Requirement: Management endpoint on dedicated port
-The Spring Actuator management endpoints SHALL use `management.server.port` (9464 by default), separate from `server.port` (8080 by default). Operators may override these ports and actuator exposure.
+The Spring Actuator management endpoints SHALL use `management.server.port` (9464 by default), separate from `server.port` (8080 by default). Operators may override these ports and actuator exposure. Only the `prometheus` endpoint SHALL be exposed by default. With `config.rest.security.mode=oidc`, `GET` on the `prometheus` endpoint SHALL be permitted without authentication on the management port, and every other actuator endpoint SHALL be denied even when exposed.
 Status: **Implemented**
 
 #### Scenario: Prometheus available on management port
 - **WHEN** the application is running with default ports and actuator exposure
 - **THEN** `/actuator/prometheus` SHALL be accessible on port 9464
 - **AND** SHALL NOT be accessible on port 8080
+
+#### Scenario: Prometheus scrape needs no credentials in oidc mode
+- **WHEN** `config.rest.security.mode=oidc` and `GET /actuator/prometheus` is called on the management port without credentials
+- **THEN** the response SHALL be 200 with the metrics in Prometheus format
+- **AND** non-`GET` requests to that endpoint SHALL be rejected
+
+#### Scenario: Other actuator endpoints not exposed by default
+- **WHEN** the application is running with default actuator exposure
+- **THEN** `/actuator/health`, `/actuator/info` and `/actuator/metrics` SHALL NOT be available
+
+#### Scenario: Other actuator endpoints denied in oidc mode
+- **WHEN** `config.rest.security.mode=oidc` and an operator exposes additional actuator endpoints
+- **THEN** requests to them on the management port SHALL be rejected
 
 #### Scenario: Application API unaffected
 - **WHEN** the application is running with default ports

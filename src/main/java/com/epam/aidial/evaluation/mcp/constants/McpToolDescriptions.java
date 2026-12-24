@@ -32,7 +32,8 @@ public final class McpToolDescriptions {
      */
     public static final String INTERFACE_TYPE_FILTER = "Optional filter on the invocation interface the "
             + "deployment exposes. Accepted values: chat, embedding, mcp, custom_ui, openaiChatCompletions, "
-            + "openaiResponses, openaiEmbeddings, anthropicMessages. When omitted, deployments exposing any "
+            + "openaiResponses, openaiEmbeddings, anthropicMessages, typesafeSystemOne, openaiDecisions, "
+            + "geminiDecisions. When omitted, deployments exposing any "
             + "interface are returned.";
 
     /** Description of the required {@code deploymentId} parameter of {@code get_deployment}. */

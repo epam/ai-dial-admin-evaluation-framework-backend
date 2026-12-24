@@ -15,6 +15,7 @@ import com.epam.aidial.evaluation.client.dialcore.dto.DialCoreToolsetDto;
 import com.epam.aidial.evaluation.client.dialcore.dto.InterfaceType;
 import com.epam.aidial.evaluation.runner.client.dialcore.DialCoreClientException;
 import com.epam.aidial.evaluation.runner.config.properties.DialCoreProperties;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -117,6 +118,28 @@ class DialCoreClientTest {
 
         assertThat(app).isNotNull();
         assertThat(app.getId()).isEqualTo("EntityExtractor");
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("getDeployments skips an unknown interface value and keeps the deployment and known interfaces")
+    void getDeploymentsSkipsUnknownInterfaceValue() {
+        String json = """
+            [{"object":"model","id":"m1","interfaces":["chat","typesafeSystemOne"]},\
+            {"object":"application","id":"a1","interfaces":["chat","brand-new"]},\
+            {"object":"model","id":"m2","interfaces":["brand-new"]}]
+            """;
+        RequestMatcher getDeployments =
+                request -> assertThat(request.getURI().getPath()).isEqualTo("/v1/deployments");
+        server.expect(getDeployments).andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
+
+        List<DialCoreDeploymentDto> deployments = client.getDeployments(null);
+
+        assertThat(deployments).hasSize(3);
+        assertThat(deployments.get(0).getInterfaces())
+                .containsExactly(InterfaceType.CHAT, InterfaceType.TYPESAFE_SYSTEM_ONE);
+        assertThat(deployments.get(1).getInterfaces()).containsExactly(InterfaceType.CHAT);
+        assertThat(deployments.get(2).getInterfaces()).isEmpty();
         server.verify();
     }
 

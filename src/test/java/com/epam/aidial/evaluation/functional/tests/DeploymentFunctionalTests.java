@@ -311,6 +311,23 @@ public abstract class DeploymentFunctionalTests extends BaseFunctionalTest {
     }
 
     @Test
+    @DisplayName("GET /deployments with an unknown interface filter returns 400 listing valid interfaces")
+    void unknownInterfaceFilterReturns400() {
+        ResponseEntity<Map<String, Object>> response = restTemplate.exchange(
+                apiUrl("/deployments?interface=brand-new"),
+                HttpMethod.GET,
+                null,
+                new ParameterizedTypeReference<>() {});
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().get("code")).isEqualTo("VALIDATION_ERROR");
+        assertThat((String) response.getBody().get("message"))
+                .contains("brand-new")
+                .contains("typesafeSystemOne");
+    }
+
+    @Test
     @DisplayName("invalid deployment type returns 400 with valid types in message")
     void invalidDeploymentTypeReturns400() {
         ResponseEntity<Map<String, Object>> response = restTemplate.exchange(

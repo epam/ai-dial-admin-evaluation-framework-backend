@@ -10,7 +10,7 @@ Status: **Implemented**
 
 
 ### Requirement: List deployments tool
-The MCP server SHALL expose a tool named `list_deployments` that returns the deployments visible to the caller in DIAL Core. The tool SHALL accept two optional string inputs: `type`, accepting exactly `dial-model`, `dial-application`, `dial-toolset`, and `interfaceType`, accepting exactly `chat`, `embedding`, `mcp`, `custom_ui`, `openaiChatCompletions`, `openaiResponses`, `openaiEmbeddings`, `anthropicMessages`. Both filters SHALL be applied together when both are set. The result SHALL be a JSON object with `deployments` (array of deployment summaries as defined by the "MCP deployment summary" requirement) and `total` (number of returned deployments). The descriptions of both filter parameters SHALL list their accepted values. The tool description SHALL tell the agent to call `get_deployment` on a candidate to see its full detail, and SHALL recommend deployments exposing a chat or completions interface for `DEPLOYMENT` suites.
+The MCP server SHALL expose a tool named `list_deployments` that returns the deployments visible to the caller in DIAL Core. The tool SHALL accept two optional string inputs: `type`, accepting exactly `dial-model`, `dial-application`, `dial-toolset`, and `interfaceType`, accepting exactly `chat`, `embedding`, `mcp`, `custom_ui`, `openaiChatCompletions`, `openaiResponses`, `openaiEmbeddings`, `anthropicMessages`, `typesafeSystemOne`, `openaiDecisions`, `geminiDecisions`. Both filters SHALL be applied together when both are set. The result SHALL be a JSON object with `deployments` (array of deployment summaries as defined by the "MCP deployment summary" requirement) and `total` (number of returned deployments). The descriptions of both filter parameters SHALL list their accepted values. The tool description SHALL tell the agent to call `get_deployment` on a candidate to see its full detail, and SHALL recommend deployments exposing a chat or completions interface for `DEPLOYMENT` suites.
 Status: **Implemented** — `mcp.tools.deployment.DeploymentTools.listDeployments`, mapped via `mcp.mapper.DeploymentMcpMapper.toList`; verified by `McpServerFoundationFunctionalTests` (unfiltered, `type`/`interfaceType` filters, invalid filter value, `tools/list` schema/description contract).
 
 #### Scenario: Unfiltered listing
@@ -29,6 +29,10 @@ Status: **Implemented** — `mcp.tools.deployment.DeploymentTools.listDeployment
 - **WHEN** an agent calls `list_deployments` with `type = model`
 - **THEN** the result SHALL be a tool error in the structured error format with `code = VALIDATION_ERROR` whose message lists the accepted values, and no upstream call SHALL be made
 
+#### Scenario: Invalid interfaceType value
+- **WHEN** an agent calls `list_deployments` with `interfaceType = brand-new`
+- **THEN** the result SHALL be a tool error with `code = VALIDATION_ERROR` whose message lists the accepted values, and no upstream call SHALL be made
+
 #### Scenario: Read-only annotations advertised
 - **WHEN** an agent calls `tools/list`
 - **THEN** `list_deployments` SHALL carry `annotations` with a non-blank `title`, `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`
@@ -36,6 +40,10 @@ Status: **Implemented** — `mcp.tools.deployment.DeploymentTools.listDeployment
 #### Scenario: Filter schema and description advertise accepted values
 - **WHEN** an agent reads the `list_deployments` tool from `tools/list`
 - **THEN** the input schema SHALL declare `type` and `interfaceType` as optional string properties with non-empty descriptions, and each description SHALL contain every accepted value of that filter
+
+#### Scenario: Filter by typesafeSystemOne interface
+- **WHEN** an agent calls `list_deployments` with `interfaceType = typesafeSystemOne`
+- **THEN** the result SHALL contain only deployments whose `interfaces` include `typesafeSystemOne`
 
 ### Requirement: Get deployment tool
 The MCP server SHALL expose a tool named `get_deployment` that takes one required string input `deploymentId` and returns the deployment detail for that id as defined by the "MCP deployment detail" requirement, so the agent can decide which request template to use in `create_test_suite`. The tool SHALL resolve the deployment type itself; the caller does not supply it.

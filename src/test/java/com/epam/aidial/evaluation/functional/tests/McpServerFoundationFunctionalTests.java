@@ -354,6 +354,50 @@ public abstract class McpServerFoundationFunctionalTests extends BaseFunctionalT
     }
 
     @Test
+    @DisplayName("list_deployments with interfaceType=typesafeSystemOne passes the filter to DIAL Core "
+            + "and returns the typesafeSystemOne interface")
+    void listDeploymentsFiltersByTypesafeSystemOne() {
+        when(dialCoreClient.getDeployments(eq("typesafeSystemOne")))
+                .thenReturn(List.of(DialCoreModelDto.builder()
+                        .id("ts1")
+                        .displayName("Typesafe 1")
+                        .interfaces(List.of(InterfaceType.TYPESAFE_SYSTEM_ONE))
+                        .build()));
+
+        McpFunctionalTestSupport support = support();
+        client = support.client(Map.of());
+        client.initialize();
+        McpSchema.CallToolResult result =
+                support.callTool(client, McpToolNames.LIST_DEPLOYMENTS, Map.of("interfaceType", "typesafeSystemOne"));
+        var payload = support.readJson(result);
+
+        assertThat(payload.get("total").asInt()).isEqualTo(1);
+        assertThat(payload.get("deployments").get(0).get("interfaces").get(0).asString())
+                .isEqualTo("typesafeSystemOne");
+        verify(dialCoreClient).getDeployments(eq("typesafeSystemOne"));
+    }
+
+    @Test
+    @DisplayName("list_deployments with an invalid interfaceType returns VALIDATION_ERROR listing accepted values, "
+            + "without calling DIAL Core")
+    void listDeploymentsInvalidInterfaceTypeReturnsValidationErrorAndSkipsUpstreamCall() {
+        McpFunctionalTestSupport support = support();
+        client = support.client(Map.of());
+        client.initialize();
+
+        McpSchema.CallToolResult result =
+                support.callTool(client, McpToolNames.LIST_DEPLOYMENTS, Map.of("interfaceType", "brand-new"));
+        var error = support.readJson(result);
+
+        assertThat(result.isError()).isTrue();
+        assertThat(error.get("code").asString()).isEqualTo("VALIDATION_ERROR");
+        assertThat(error.get("message").asString())
+                .contains("typesafeSystemOne")
+                .contains("chat");
+        verifyNoInteractions(dialCoreClient);
+    }
+
+    @Test
     @DisplayName("list_deployments with an invalid type returns VALIDATION_ERROR listing accepted values, "
             + "without calling DIAL Core")
     void listDeploymentsInvalidTypeReturnsValidationErrorAndSkipsUpstreamCall() {

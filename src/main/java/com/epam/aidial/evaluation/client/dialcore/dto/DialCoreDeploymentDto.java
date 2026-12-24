@@ -10,6 +10,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.experimental.SuperBuilder;
 import tools.jackson.databind.PropertyNamingStrategies;
+import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonNaming;
 
 /**
@@ -53,6 +54,9 @@ public abstract class DialCoreDeploymentDto {
     private Map<String, Object> defaults;
     private Integer maxRetryAttempts;
     private List<String> inputAttachmentTypes;
+
+    @JsonDeserialize(using = LenientInterfaceTypeListDeserializer.class)
     private List<InterfaceType> interfaces;
+
     private Map<String, Object> features;
 }

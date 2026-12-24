@@ -8,7 +8,8 @@ import java.util.stream.Collectors;
 /**
  * MCP-owned mirror of {@code client.dialcore.dto.InterfaceType}'s wire values, used by
  * {@code list_deployments}'s {@code interfaceType} filter and the {@code interfaces} field of the
- * MCP deployment summary/detail shapes (D-F8).
+ * MCP deployment summary/detail shapes (D-F8). Wire-value parity with {@code InterfaceType} is enforced by
+ * {@code DeploymentInterfaceParityTest}.
  */
 public enum DeploymentInterface {
     CHAT("chat"),
@@ -18,7 +19,10 @@ public enum DeploymentInterface {
     OPEN_AI_CHAT_COMPLETIONS("openaiChatCompletions"),
     OPEN_AI_RESPONSES("openaiResponses"),
     OPEN_AI_EMBEDDINGS("openaiEmbeddings"),
-    ANTHROPIC_MESSAGES("anthropicMessages");
+    ANTHROPIC_MESSAGES("anthropicMessages"),
+    TYPESAFE_SYSTEM_ONE("typesafeSystemOne"),
+    OPEN_AI_DECISIONS("openaiDecisions"),
+    GEMINI_DECISIONS("geminiDecisions");
 
     private final String wireValue;
 

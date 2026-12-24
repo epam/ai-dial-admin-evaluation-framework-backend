@@ -17,6 +17,7 @@ import com.epam.aidial.evaluation.service.domain.dto.deployment.ModelCapabilitie
 import com.epam.aidial.evaluation.service.domain.dto.deployment.ModelLimitsDto;
 import com.epam.aidial.evaluation.service.domain.dto.deployment.ModelPricingDto;
 import com.epam.aidial.evaluation.service.domain.dto.deployment.ToolsetInfoDto;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -46,6 +47,36 @@ class DeploymentMcpMapperTest {
         assertThat(summary.interfaces())
                 .containsExactly(DeploymentInterface.CHAT, DeploymentInterface.OPEN_AI_CHAT_COMPLETIONS);
         assertThat(summary.toolsetTransport()).isNull();
+    }
+
+    @Test
+    @DisplayName("toSummary() maps the typesafeSystemOne interface")
+    void toSummaryMapsTypesafeSystemOneInterface() {
+        DialModelInfoDto model = DialModelInfoDto.builder()
+                .deploymentId("typesafe-model")
+                .interfaces(List.of(InterfaceType.TYPESAFE_SYSTEM_ONE))
+                .build();
+
+        DeploymentSummaryMcpDto summary = mapper.toSummary(model);
+
+        assertThat(summary.interfaces()).containsExactly(DeploymentInterface.TYPESAFE_SYSTEM_ONE);
+    }
+
+    @Test
+    @DisplayName("toSummary() maps every InterfaceType to the DeploymentInterface with the same wire value")
+    void toSummaryMapsEveryInterfaceType() {
+        DialModelInfoDto model = DialModelInfoDto.builder()
+                .deploymentId("all-interfaces")
+                .interfaces(List.of(InterfaceType.values()))
+                .build();
+
+        DeploymentSummaryMcpDto summary = mapper.toSummary(model);
+
+        assertThat(summary.interfaces())
+                .extracting(DeploymentInterface::getWireValue)
+                .containsExactly(Arrays.stream(InterfaceType.values())
+                        .map(InterfaceType::getValue)
+                        .toArray(String[]::new));
     }
 
     @Test

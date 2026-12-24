@@ -298,7 +298,7 @@ The system SHALL define a `DeploymentInfoDto` abstract base class with polymorph
 
 ### Requirement: Supported interfaces on single-deployment responses
 
-`DeploymentInfoDto` SHALL carry an `interfaces` field of type `List<InterfaceType>` on the shared base, so every subtype (`DialModelInfoDto`, `DialApplicationInfoDto`, `ToolsetInfoDto`) exposes it. The value SHALL be the `interfaces` list DIAL Core reported for that deployment, mapped through implicitly (both `DialCoreDeploymentDto` and `DeploymentInfoDto` name the field `interfaces`), and SHALL serialize using `InterfaceType`'s `@JsonValue` wire strings (`chat`, `embedding`, `mcp`, `custom_ui`, `openaiChatCompletions`, `openaiResponses`, `openaiEmbeddings`, `anthropicMessages`) — the same vocabulary the `interface` query parameter accepts.
+`DeploymentInfoDto` SHALL carry an `interfaces` field of type `List<InterfaceType>` on the shared base, so every subtype (`DialModelInfoDto`, `DialApplicationInfoDto`, `ToolsetInfoDto`) exposes it. The value SHALL be the `interfaces` list DIAL Core reported for that deployment, mapped through implicitly (both `DialCoreDeploymentDto` and `DeploymentInfoDto` name the field `interfaces`), and SHALL serialize using `InterfaceType`'s `@JsonValue` wire strings (`chat`, `embedding`, `mcp`, `custom_ui`, `openaiChatCompletions`, `openaiResponses`, `openaiEmbeddings`, `anthropicMessages`, `typesafeSystemOne`, `openaiDecisions`, `geminiDecisions`) — the same vocabulary the `interface` query parameter accepts.
 
 The field SHALL be populated on the single-deployment endpoints only (`GET /api/v1/deployments/{deploymentType}/**` and `GET /api/v1/deployments/all/**`). It SHALL be left null by the short listing projection and therefore absent from `GET /api/v1/deployments` entries, per "List all deployments". When DIAL Core reports no `interfaces` for a deployment, the field SHALL be null and therefore absent from the response (`NON_NULL` inclusion), which SHALL NOT be read as "supports nothing".
 Status: **Implemented**
@@ -862,17 +862,50 @@ Status: **Implemented**
 ---
 
 ### Requirement: InterfaceType typed list
-
-`DialCoreDeploymentDto.interfaces` SHALL be `List<InterfaceType>` (using the existing `InterfaceType` enum). Jackson SHALL use `@JsonCreator` on `InterfaceType.fromValue()` and fail fast on unknown values.
+`DialCoreDeploymentDto.interfaces` SHALL be `List<InterfaceType>`. Values received from DIAL Core SHALL be parsed leniently: a value that is not a known `InterfaceType` wire value SHALL be skipped and a WARN SHALL be logged once per distinct unknown value, for a bounded number (approximately 64) of distinct values, so a misbehaving upstream cannot grow memory unbounded; the deployment SHALL still deserialize. Non-string array elements SHALL be skipped silently, and an `interfaces` value that is not an array SHALL fail deserialization with an input-mismatch error. `typesafeSystemOne`, `openaiDecisions` and `geminiDecisions` SHALL be known values. `InterfaceType.fromValue` used for user-supplied input (the REST `interface` / MCP `interfaceType` filter) SHALL remain strict and reject unknown values.
 Status: **Implemented**
 
 #### Scenario: Known interface values deserialized
-- **WHEN** DIAL response contains `"interfaces": ["chat", "mcp"]`
-- **THEN** the field deserializes to `[InterfaceType.CHAT, InterfaceType.MCP]`
+- **WHEN** DIAL response contains `"interfaces": ["chat", "mcp", "typesafeSystemOne"]`
+- **THEN** the field deserializes to `[InterfaceType.CHAT, InterfaceType.MCP, InterfaceType.TYPESAFE_SYSTEM_ONE]`
 
-#### Scenario: Unknown interface value fails fast
-- **WHEN** DIAL response contains an unrecognized interface value
-- **THEN** Jackson throws and the request fails (not silently skipped)
+#### Scenario: Decisions interface values deserialized
+- **WHEN** DIAL response contains `"interfaces": ["openaiDecisions", "geminiDecisions"]`
+- **THEN** the field deserializes to `[InterfaceType.OPEN_AI_DECISIONS, InterfaceType.GEMINI_DECISIONS]`
+
+#### Scenario: Unknown interface value is skipped
+- **WHEN** DIAL response contains `"interfaces": ["chat", "brand-new"]`
+- **THEN** the field deserializes to `[InterfaceType.CHAT]` and the deployment list request succeeds
+
+#### Scenario: Only unknown interface values
+- **WHEN** DIAL response contains `"interfaces": ["brand-new"]`
+- **THEN** the field deserializes to an empty list and the deployment is still returned
+
+#### Scenario: Absent interfaces
+- **WHEN** DIAL response has no `interfaces` property
+- **THEN** the field is `null`
+
+#### Scenario: Unknown value in user filter is rejected
+- **WHEN** a caller requests `GET /api/v1/deployments?interface=brand-new`
+- **THEN** the request is rejected with HTTP 400 listing the valid values
+
+#### Scenario: Unknown value logged once
+- **WHEN** the same unknown interface value appears in several responses
+- **THEN** the WARN is logged only the first time
+
+#### Scenario: Bounded number of distinct warned values
+- **WHEN** more than 64 distinct unknown interface values are seen
+- **THEN** WARNs are logged for only a bounded number (approximately 64) of distinct values
+
+#### Scenario: Non-string elements skipped silently
+- **WHEN** DIAL response contains `"interfaces": [1, {"a": 1}, "chat"]`
+- **THEN** the field deserializes to `[InterfaceType.CHAT]` and no WARN is logged
+
+#### Scenario: Non-array interfaces fails
+- **WHEN** DIAL response contains `"interfaces": "chat"`
+- **THEN** deserialization fails with an input-mismatch error ("expected array")
+
+Implementation notes: `InterfaceType` (`findByValue`, strict `fromValue`), `LenientInterfaceTypeListDeserializer`, `DialCoreDeploymentDto.interfaces`, `DeploymentInterface` (MCP mirror), `DeploymentController`.
 
 ---
 

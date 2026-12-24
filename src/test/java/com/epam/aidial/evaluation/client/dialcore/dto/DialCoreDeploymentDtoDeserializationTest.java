@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.core.type.TypeReference;
@@ -15,6 +16,11 @@ class DialCoreDeploymentDtoDeserializationTest {
     private static final TypeReference<List<DialCoreDeploymentDto>> DEPLOYMENT_LIST_TYPE = new TypeReference<>() {};
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @BeforeEach
+    void resetWarnOnceState() {
+        LenientInterfaceTypeListDeserializer.WARNED_UNKNOWN_VALUES.clear();
+    }
 
     @Test
     @DisplayName("GET /v1/deployments array dispatches on the object discriminator to the matching subtype")
@@ -90,6 +96,23 @@ class DialCoreDeploymentDtoDeserializationTest {
         DialCoreDeploymentDto unknown = deployments.get(3);
         assertThat(unknown.getObject()).isEqualTo("something-new");
         assertThat(unknown.getId()).isEqualTo("u1");
+    }
+
+    @Test
+    @DisplayName("typesafeSystemOne binds and an unknown interface does not fail the deployment list")
+    void interfacesBindLeniently() {
+        String json = """
+            [
+              {"object": "model", "id": "m1", "interfaces": ["chat", "typesafeSystemOne"]},
+              {"object": "toolset", "id": "t1", "interfaces": ["mcp", "brand-new"]}
+            ]
+            """;
+
+        List<DialCoreDeploymentDto> deployments = objectMapper.readValue(json, DEPLOYMENT_LIST_TYPE);
+
+        assertThat(deployments.get(0).getInterfaces())
+                .containsExactly(InterfaceType.CHAT, InterfaceType.TYPESAFE_SYSTEM_ONE);
+        assertThat(deployments.get(1).getInterfaces()).containsExactly(InterfaceType.MCP);
     }
 
     @Test

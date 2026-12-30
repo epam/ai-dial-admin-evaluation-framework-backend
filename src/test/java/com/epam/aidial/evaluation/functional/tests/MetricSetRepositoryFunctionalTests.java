@@ -178,7 +178,7 @@ public abstract class MetricSetRepositoryFunctionalTests extends BaseFunctionalT
         assertThat(tsmdRepository.findAllAggregatedByTestSuiteId(suiteA.getId()))
                 .extracting(m -> m.getName())
                 .containsExactlyInAnyOrder("Shared", "OwnToA");
-        assertThat(tsmdRepository.findAllEnabledAndValidAggregatedByTestSuiteId(suiteB.getId()))
+        assertThat(tsmdRepository.findAllEnabledAggregatedByTestSuiteId(suiteB.getId()))
                 .singleElement()
                 .satisfies(m -> {
                     assertThat(m.getName()).isEqualTo("Shared");

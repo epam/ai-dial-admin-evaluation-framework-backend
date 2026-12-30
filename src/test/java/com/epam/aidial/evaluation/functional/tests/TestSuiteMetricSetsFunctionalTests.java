@@ -484,6 +484,36 @@ public abstract class TestSuiteMetricSetsFunctionalTests extends BaseFunctionalT
     }
 
     @Test
+    @DisplayName("A metric stored invalid before metric sets (stale suite-context verdict) runs once it is valid for"
+            + " the suite, matching what the suite's metric list reports")
+    void legacyStoredInvalidMetricRunsWhenValidInSuiteContext() {
+        TestSuite fixed = metaTestDataHelper.createTestSuiteWithResponseColumns(
+                "legacy-" + UUID.randomUUID(), "[{\"name\":\"answer\",\"type\":\"STRING\"}]");
+        UUID metricId = metaTestDataHelper
+                .createMetricDefinitionInSet(
+                        metaTestDataHelper
+                                .findOrCreatePrivateMetricSet(fixed.getId())
+                                .getId(),
+                        ACCURACY_ID,
+                        ACCURACY_VERSION_ID,
+                        "UsesAnswer",
+                        "[{\"property\":\"actual\",\"source\":{\"$type\":\"Response\",\"columnName\":\"answer\"}}]")
+                .getId();
+        // As migrated: the old revalidation had stored "unresolved column" before the suite gained the column.
+        metaTestDataHelper.forceTsmdInvalid(
+                metricId,
+                "[{\"code\":\"UNRESOLVED_REFERENCE\",\"message\":\"Column 'answer' not found\","
+                        + "\"path\":\"$.inputBindings\"}]");
+
+        assertThat(metricsOf(fixed))
+                .singleElement()
+                .satisfies(m -> assertThat(m.isValid()).isTrue());
+        assertThat(tsmdService.findAllEnabledAndValidAggregatedByTestSuiteId(fixed.getId()))
+                .extracting(m -> m.getName())
+                .containsExactly("UsesAnswer");
+    }
+
+    @Test
     @DisplayName("The run read returns the enabled and valid metrics of every attached set, PUBLIC and PRIVATE")
     void runReadSpansAllAttachedSets() {
         MetricSet one = publicSetWithMetric("FromOne");

@@ -218,10 +218,8 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
     }
 
     @Override
-    public List<AggregatedMetricDefinition> findAllEnabledAndValidAggregatedByTestSuiteId(UUID testSuiteId) {
-        return fetchAggregated(suiteScope(testSuiteId)
-                .and(TEST_SUITE_METRIC_DEFINITIONS.IS_ENABLED.isTrue())
-                .and(TEST_SUITE_METRIC_DEFINITIONS.IS_VALID.isTrue()));
+    public List<AggregatedMetricDefinition> findAllEnabledAggregatedByTestSuiteId(UUID testSuiteId) {
+        return fetchAggregated(suiteScope(testSuiteId).and(TEST_SUITE_METRIC_DEFINITIONS.IS_ENABLED.isTrue()));
     }
 
     @Override

@@ -109,6 +109,10 @@ PRIVATE set deletes the set; an empty PUBLIC set is kept.
 
 - Stored `is_valid`/`validation_warnings` on a TSMD are the **suite-independent** result (declaration/version
   consistency, `condition` syntax, binding shape), computed on write.
+  **Never filter runs or suite reads on the stored value**: rows migrated from before metric sets still carry the
+  old suite-context verdict, which nothing rewrites any more. The per-suite check covers the suite-independent
+  checks too, so it alone decides (`findAllEnabledAggregatedByTestSuiteId` returns enabled metrics regardless of
+  stored validity).
 - Binding validity against the dataset schema and the suite's response-column union is **per suite**, computed on read
   by `SuiteMetricContextValidator` (alias reads report it; `findAllEnabledAndValidAggregatedByTestSuiteId` filters on
   it). One shared metric can be valid for one suite and invalid for another.

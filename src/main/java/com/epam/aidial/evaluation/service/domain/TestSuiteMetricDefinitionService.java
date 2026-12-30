@@ -150,7 +150,10 @@ public class TestSuiteMetricDefinitionService {
 
     /**
      * The suite's metrics that may run: enabled, valid on their own and valid in this suite's context (dataset
-     * schema and response-column union), across all attached sets. A name that exists in more than one attached set
+     * schema and response-column union), across all attached sets. Validity is decided only by the per-suite
+     * check, which covers the suite-independent checks as well; the stored {@code is_valid} is ignored, so a run
+     * agrees with what the suite's metric reads report (rows from before metric sets carry a stale suite-context
+     * verdict). A name that exists in more than one attached set
      * (possible after a concurrent write, see {@link MetricNameCollisionChecker}) is skipped entirely, because its
      * {@code metric::<name>::...} result columns would collide; {@code createRun} refuses such a suite, so this only
      * matters when the duplicate appeared after the run was created.
@@ -158,7 +161,7 @@ public class TestSuiteMetricDefinitionService {
     @Transactional(value = "metaTransactionManager", readOnly = true)
     public List<AggregatedMetricDefinition> findAllEnabledAndValidAggregatedByTestSuiteId(UUID testSuiteId) {
         final List<AggregatedMetricDefinition> candidates =
-                repository.findAllEnabledAndValidAggregatedByTestSuiteId(testSuiteId);
+                repository.findAllEnabledAggregatedByTestSuiteId(testSuiteId);
         if (candidates.isEmpty()) {
             return candidates;
         }

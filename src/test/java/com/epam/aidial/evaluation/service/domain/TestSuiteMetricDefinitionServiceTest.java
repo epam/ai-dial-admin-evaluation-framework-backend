@@ -219,8 +219,7 @@ class TestSuiteMetricDefinitionServiceTest {
                 AggregatedMetricDefinition.builder().id(UUID.randomUUID()).build();
         AggregatedMetricDefinition unresolvedHere =
                 AggregatedMetricDefinition.builder().id(UUID.randomUUID()).build();
-        when(repository.findAllEnabledAndValidAggregatedByTestSuiteId(SUITE_ID))
-                .thenReturn(List.of(runnable, unresolvedHere));
+        when(repository.findAllEnabledAggregatedByTestSuiteId(SUITE_ID)).thenReturn(List.of(runnable, unresolvedHere));
         TestSuite suite = TestSuite.builder().id(SUITE_ID).build();
         when(suiteProvider.getSuite(SUITE_ID)).thenReturn(suite);
         SuiteMetricContext context = new SuiteMetricContext("[]", "[]");
@@ -255,7 +254,7 @@ class TestSuiteMetricDefinitionServiceTest {
                 .id(UUID.randomUUID())
                 .name("FAITHFULNESS")
                 .build();
-        when(repository.findAllEnabledAndValidAggregatedByTestSuiteId(SUITE_ID))
+        when(repository.findAllEnabledAggregatedByTestSuiteId(SUITE_ID))
                 .thenReturn(List.of(runnable, duplicateA, duplicateB));
         when(collisionChecker.findDuplicateNames(SUITE_ID)).thenReturn(List.of("faithfulness"));
         TestSuite suite = TestSuite.builder().id(SUITE_ID).build();
@@ -275,7 +274,7 @@ class TestSuiteMetricDefinitionServiceTest {
     @Test
     @DisplayName("A suite without candidate metrics needs no context lookup")
     void findAllEnabledAndValid_noCandidates_skipsContext() {
-        when(repository.findAllEnabledAndValidAggregatedByTestSuiteId(SUITE_ID)).thenReturn(List.of());
+        when(repository.findAllEnabledAggregatedByTestSuiteId(SUITE_ID)).thenReturn(List.of());
 
         assertThat(service.findAllEnabledAndValidAggregatedByTestSuiteId(SUITE_ID))
                 .isEmpty();

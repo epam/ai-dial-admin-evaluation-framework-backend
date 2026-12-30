@@ -32,7 +32,13 @@ public interface TestSuiteMetricDefinitionRepository {
 
     List<AggregatedMetricDefinition> findAllAggregatedByTestSuiteId(UUID testSuiteId);
 
-    List<AggregatedMetricDefinition> findAllEnabledAndValidAggregatedByTestSuiteId(UUID testSuiteId);
+    /**
+     * Enabled metrics across the suite's attached sets, whatever their stored validity. The stored
+     * {@code is_valid} is not a reliable run filter: rows from before metric sets carry a suite-context verdict
+     * that is no longer rewritten when the suite or dataset changes. Callers decide validity per suite (see
+     * {@code TestSuiteMetricDefinitionService.findAllEnabledAndValidAggregatedByTestSuiteId}).
+     */
+    List<AggregatedMetricDefinition> findAllEnabledAggregatedByTestSuiteId(UUID testSuiteId);
 
     Page<TestSuiteMetricDefinition> findAll(
             UUID testSuiteId, PageRequest pageRequest, List<FilterCondition> filters, boolean includeTotalCount);

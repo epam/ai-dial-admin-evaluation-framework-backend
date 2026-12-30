@@ -296,7 +296,7 @@ class MetricSetServiceTest {
     @DisplayName("A PRIVATE set whose metrics reference suite files cannot be published")
     void publish_suiteFileReference_refused() {
         when(metricSetRepository.findById(SET_ID)).thenReturn(Optional.of(set(SET_ID, MetricSetVisibility.PRIVATE)));
-        doThrow(new MetricSetRuleException(MetricSetErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET, "file"))
+        doThrow(new MetricSetRuleException(MetricSetErrorCode.FILE_REFERENCE_IN_SHARED_METRIC_SET, "file"))
                 .when(fileRefGuard)
                 .assertSetShareable(SET_ID);
 
@@ -304,7 +304,7 @@ class MetricSetServiceTest {
                 .isInstanceOfSatisfying(
                         MetricSetRuleException.class,
                         ex -> assertThat(ex.getErrorCode())
-                                .isEqualTo(MetricSetErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET));
+                                .isEqualTo(MetricSetErrorCode.FILE_REFERENCE_IN_SHARED_METRIC_SET));
 
         verify(metricSetRepository, never())
                 .updateVisibilityAndMetadata(any(), any(), any(), any(), anyLong(), anyLong());
@@ -360,7 +360,8 @@ class MetricSetServiceTest {
                         argThat(ids ->
                                 ids.size() == 3 && ids.contains(keep) && ids.contains(add) && ids.contains(owned)));
         verify(suiteProvider).refreshScoreWarnings(SUITE_ID);
-        verify(suiteProvider).bumpVersion(SUITE_ID, null);
+        // No If-Match, yet the bump is guarded by the version the replace read (3), so a concurrent change fails it.
+        verify(suiteProvider).bumpVersion(SUITE_ID, 3L);
         assertThat(result).containsExactlyInAnyOrder(keep, add, owned);
     }
 

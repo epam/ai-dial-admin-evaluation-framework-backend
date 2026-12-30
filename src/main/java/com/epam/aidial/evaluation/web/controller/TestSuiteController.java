@@ -57,6 +57,7 @@ public class TestSuiteController {
     private final TestSuiteService testSuiteService;
     private final TestSuiteCloneService testSuiteCloneService;
     private final PaginationParamResolver paginationParamResolver;
+    private final EntityVersionHeaders versionHeaders;
 
     @GetMapping
     @Operation(summary = "Get all test suites", description = "Retrieves all test suites with pagination")
@@ -271,7 +272,7 @@ public class TestSuiteController {
                     String ifMatch,
             @Valid @org.springframework.web.bind.annotation.RequestBody TestSuiteMetricSetsRequestDto request) {
 
-        final Long expectedVersion = ifMatch == null ? null : parseVersion(ifMatch);
+        final Long expectedVersion = versionHeaders.parseOptionalIfMatch(ifMatch);
         TestSuiteResponseDto suite = testSuiteService.replaceMetricSets(id, request, expectedVersion);
         return ResponseEntity.ok().eTag(etag(suite.getVersion())).body(suite);
     }
@@ -295,7 +296,7 @@ public class TestSuiteController {
             responseCode = "409",
             description = "The set is PRIVATE or not attached to the suite (INVALID_OPERATION), a metric name"
                     + " collides with the suite's other sets (METRIC_NAME_COLLISION), or a metric references another"
-                    + " test suite's files (SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET)")
+                    + " suite's or a dataset's files (FILE_REFERENCE_IN_SHARED_METRIC_SET)")
     public ResponseEntity<TestSuiteResponseDto> detachMetricSet(
             @Parameter(description = "Test suite ID") @PathVariable UUID id,
             @Parameter(description = "Metric Set ID") @PathVariable UUID metricSetId,

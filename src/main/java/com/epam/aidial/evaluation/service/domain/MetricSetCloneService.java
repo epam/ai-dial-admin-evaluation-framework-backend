@@ -42,8 +42,9 @@ import org.springframework.transaction.annotation.Transactional;
  * keep the source's stored validity; the source is never modified.
  *
  * <p>A suite's private set is found or created through {@link MetricSetService#findOrCreatePrivateSet}, which
- * serializes creation on the suite row. Metrics that reference a test suite's files are not copied anywhere that
- * suite's lifecycle does not cover ({@link MetricSetFileRefGuard}). Depends only on repositories,
+ * serializes creation on the suite row. Metrics that reference EF-managed files are not copied anywhere their
+ * owner's lifecycle does not cover ({@link MetricSetFileRefGuard}): a copy into a suite may keep only that suite's
+ * own files. Depends only on repositories,
  * {@link MetricSetService} and the suite provider, never on {@code TestSuiteService}.
  */
 @Slf4j
@@ -77,7 +78,7 @@ public class MetricSetCloneService {
      * (created when missing, which bumps the suite's {@code version}) and that set is returned; a name collision
      * with the suite's other sets is a 409.
      *
-     * @throws MetricSetRuleException {@code SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET} when a source metric
+     * @throws MetricSetRuleException {@code FILE_REFERENCE_IN_SHARED_METRIC_SET} when a source metric
      *     references files of a test suite other than the target (any suite, for a PUBLIC copy)
      */
     @Transactional("metaTransactionManager")
@@ -97,8 +98,8 @@ public class MetricSetCloneService {
      * suite's {@code version} is bumped (its attachments changed).
      *
      * @throws InvalidOperationException the set is PRIVATE or not attached to the suite (HTTP 409)
-     * @throws MetricSetRuleException {@code METRIC_NAME_COLLISION}, or {@code SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET}
-     *     when a metric references another test suite's files
+     * @throws MetricSetRuleException {@code METRIC_NAME_COLLISION}, or {@code FILE_REFERENCE_IN_SHARED_METRIC_SET}
+     *     when a metric references another suite's or any dataset's files
      */
     @Transactional("metaTransactionManager")
     public void detach(UUID suiteId, UUID setId, Jwt jwt) {

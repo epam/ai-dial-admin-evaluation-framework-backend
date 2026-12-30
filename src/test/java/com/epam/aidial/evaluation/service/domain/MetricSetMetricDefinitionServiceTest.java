@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.epam.aidial.evaluation.data.db.exception.OptimisticLockException;
+import com.epam.aidial.evaluation.data.db.model.AggregatedMetricDefinition;
 import com.epam.aidial.evaluation.data.db.model.MetricDeclarationVersion;
 import com.epam.aidial.evaluation.data.db.model.MetricSet;
 import com.epam.aidial.evaluation.data.db.model.MetricSetVisibility;
@@ -21,6 +22,7 @@ import com.epam.aidial.evaluation.runner.util.ValidationWarningsSerializer;
 import com.epam.aidial.evaluation.service.domain.dto.MetricDefinitionWriteResult;
 import com.epam.aidial.evaluation.service.domain.dto.MetricParameterBindingDto;
 import com.epam.aidial.evaluation.service.domain.dto.TestSuiteMetricDefinitionRequestDto;
+import com.epam.aidial.evaluation.service.domain.dto.TestSuiteMetricDefinitionResponseDto;
 import com.epam.aidial.evaluation.service.domain.dto.ValidationResult;
 import com.epam.aidial.evaluation.service.domain.exception.EntityNotFoundException;
 import com.epam.aidial.evaluation.service.domain.exception.MetricSetErrorCode;
@@ -88,6 +90,9 @@ class MetricSetMetricDefinitionServiceTest {
     @Mock
     private MetricSetFileRefGuard fileRefGuard;
 
+    @Mock
+    private SuiteMetricContextValidator contextValidator;
+
     private MetricSetMetricDefinitionService service;
 
     @BeforeEach
@@ -105,7 +110,8 @@ class MetricSetMetricDefinitionServiceTest {
                 collisionChecker,
                 usageChecker,
                 dependents,
-                fileRefGuard);
+                fileRefGuard,
+                contextValidator);
     }
 
     @Test
@@ -158,7 +164,7 @@ class MetricSetMetricDefinitionServiceTest {
         TestSuiteMetricDefinition entity = new TestSuiteMetricDefinition();
         entity.setName("Faithfulness");
         when(mapper.toEntityForSet(any(), any())).thenReturn(entity);
-        doThrow(new MetricSetRuleException(MetricSetErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET, "file"))
+        doThrow(new MetricSetRuleException(MetricSetErrorCode.FILE_REFERENCE_IN_SHARED_METRIC_SET, "file"))
                 .when(fileRefGuard)
                 .assertShareable(any(), any(), any());
 
@@ -166,7 +172,7 @@ class MetricSetMetricDefinitionServiceTest {
                 .isInstanceOfSatisfying(
                         MetricSetRuleException.class,
                         ex -> assertThat(ex.getErrorCode())
-                                .isEqualTo(MetricSetErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET));
+                                .isEqualTo(MetricSetErrorCode.FILE_REFERENCE_IN_SHARED_METRIC_SET));
 
         verify(repository, never()).save(any());
         verify(metricSetRepository, never()).bumpVersion(any(), any());
@@ -418,6 +424,33 @@ class MetricSetMetricDefinitionServiceTest {
 
         verify(usageChecker, never()).assertNotReferenced(any(), any());
         verify(dependents).refreshScoreWarnings(SET_ID);
+    }
+
+    @Test
+    @DisplayName("A set-scoped read reports the suite-independent validity recomputed now, not the stored flag")
+    void getById_reportsRecomputedSuiteIndependentValidity() {
+        final UUID id = UUID.randomUUID();
+        TestSuiteMetricDefinition stored =
+                TestSuiteMetricDefinition.builder().id(id).build();
+        when(repository.findByIdAndMetricSetId(id, SET_ID)).thenReturn(Optional.of(stored));
+        when(mapper.toDto(stored))
+                .thenReturn(TestSuiteMetricDefinitionResponseDto.builder()
+                        .id(id)
+                        .valid(false)
+                        .build());
+        AggregatedMetricDefinition aggregated =
+                AggregatedMetricDefinition.builder().id(id).build();
+        when(repository.findAggregatedByIds(List.of(id))).thenReturn(List.of(aggregated));
+        when(contextValidator.validateSuiteIndependent(aggregated))
+                .thenReturn(ValidationResult.builder()
+                        .valid(true)
+                        .warnings(List.of())
+                        .build());
+
+        TestSuiteMetricDefinitionResponseDto result = service.getById(SET_ID, id);
+
+        assertThat(result.isValid()).isTrue();
+        assertThat(result.getValidationWarnings()).isEmpty();
     }
 
     private static MetricSet publicSet() {

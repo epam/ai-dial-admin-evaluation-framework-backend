@@ -27,5 +27,5 @@ public class TestSuiteMetricSetsRequestDto {
             description = "Ids of the PUBLIC Metric Sets the suite should have attached (at most 20); an empty list"
                     + " detaches every PUBLIC set",
             example = "[\"11111111-1111-1111-1111-111111111111\"]")
-    private List<UUID> metricSetIds;
+    private List<@NotNull(message = "metricSetIds must not contain null") UUID> metricSetIds;
 }

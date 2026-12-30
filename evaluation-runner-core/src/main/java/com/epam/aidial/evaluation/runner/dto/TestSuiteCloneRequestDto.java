@@ -3,6 +3,7 @@ package com.epam.aidial.evaluation.runner.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.UUID;
@@ -70,5 +71,5 @@ public class TestSuiteCloneRequestDto {
                     + " omitted, the clone shares the source's PUBLIC sets. The source's PRIVATE set is always copied"
                     + " to the clone and cannot be listed (409 PRIVATE_METRIC_SET_ALREADY_ATTACHED).",
             example = "[\"11111111-1111-1111-1111-111111111111\"]")
-    private List<UUID> metricSetIds;
+    private List<@NotNull(message = "metricSetIds must not contain null") UUID> metricSetIds;
 }

@@ -10,7 +10,6 @@ import com.epam.aidial.evaluation.service.domain.dto.MetricSetDependentSuiteDto;
 import com.epam.aidial.evaluation.service.domain.dto.MetricSetPublishRequestDto;
 import com.epam.aidial.evaluation.service.domain.dto.MetricSetRequestDto;
 import com.epam.aidial.evaluation.service.domain.dto.MetricSetResponseDto;
-import com.epam.aidial.evaluation.service.domain.exception.ValidationException;
 import com.epam.aidial.evaluation.web.pagination.FilterParam;
 import com.epam.aidial.evaluation.web.pagination.PaginationParamResolver;
 import io.swagger.v3.oas.annotations.Operation;
@@ -54,6 +53,7 @@ public class MetricSetController {
     private final MetricSetService metricSetService;
     private final MetricSetCloneService metricSetCloneService;
     private final PaginationParamResolver paginationParamResolver;
+    private final EntityVersionHeaders versionHeaders;
 
     @GetMapping
     @Operation(
@@ -95,7 +95,7 @@ public class MetricSetController {
             @Parameter(description = "Metric set ID") @PathVariable UUID id) {
 
         final MetricSetResponseDto dto = metricSetService.getById(id);
-        return ResponseEntity.ok().eTag(etag(dto.getVersion())).body(dto);
+        return ResponseEntity.ok().eTag(versionHeaders.etag(dto.getVersion())).body(dto);
     }
 
     @GetMapping("/{id}/test-suites")
@@ -145,7 +145,7 @@ public class MetricSetController {
 
         final MetricSetResponseDto dto = metricSetService.create(requestDto, jwt);
         return ResponseEntity.status(HttpStatus.CREATED)
-                .eTag(etag(dto.getVersion()))
+                .eTag(versionHeaders.etag(dto.getVersion()))
                 .body(dto);
     }
 
@@ -155,9 +155,9 @@ public class MetricSetController {
             description = "Copies the set and its metrics (fresh ids) into a new PUBLIC set; `name` is derived as"
                     + " \"<source> (clone)\" when omitted. With `bindToSuiteId` no set is created: the metrics are"
                     + " copied into that suite's private set (created when missing) and that set is returned. The"
-                    + " source is never modified. An empty body is valid. Metrics that reference test-suite files"
-                    + " (@ef/suites/...) cannot be copied into a PUBLIC set, nor into a suite other than the one owning"
-                    + " the files.")
+                    + " source is never modified. An empty body is valid. Metrics that reference EF-managed files"
+                    + " (@ef/suites/... or @ef/datasets/...) cannot be copied into a PUBLIC set; a copy into a suite"
+                    + " may keep only that suite's own files.")
     @ApiResponse(
             responseCode = "201",
             description = "Metric set cloned successfully",
@@ -171,7 +171,7 @@ public class MetricSetController {
             responseCode = "409",
             description = "A PUBLIC set with the resolved name exists, a metric name collides with the target"
                     + " suite's other sets (METRIC_NAME_COLLISION), or a metric references test-suite files"
-                    + " (SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET)")
+                    + " (FILE_REFERENCE_IN_SHARED_METRIC_SET)")
     public ResponseEntity<MetricSetResponseDto> clone(
             @Parameter(description = "Source metric set ID") @PathVariable UUID id,
             @Valid @RequestBody(required = false) MetricSetCloneRequestDto requestDto,
@@ -180,7 +180,7 @@ public class MetricSetController {
         final MetricSetCloneRequestDto effective = requestDto != null ? requestDto : new MetricSetCloneRequestDto();
         final MetricSetResponseDto dto = metricSetCloneService.cloneSet(id, effective, jwt);
         return ResponseEntity.status(HttpStatus.CREATED)
-                .eTag(etag(dto.getVersion()))
+                .eTag(versionHeaders.etag(dto.getVersion()))
                 .body(dto);
     }
 
@@ -208,8 +208,9 @@ public class MetricSetController {
                     String ifMatch,
             @Valid @RequestBody MetricSetRequestDto requestDto) {
 
-        final MetricSetResponseDto dto = metricSetService.update(id, requestDto, parseVersion(ifMatch));
-        return ResponseEntity.ok().eTag(etag(dto.getVersion())).body(dto);
+        final MetricSetResponseDto dto =
+                metricSetService.update(id, requestDto, versionHeaders.parseRequiredIfMatch(ifMatch));
+        return ResponseEntity.ok().eTag(versionHeaders.etag(dto.getVersion())).body(dto);
     }
 
     @DeleteMapping("/{id}")
@@ -232,8 +233,8 @@ public class MetricSetController {
             summary = "Publish a metric set",
             description = "Promotes the set to PUBLIC and optionally sets its name and description in one atomic"
                     + " operation. When the set is already PUBLIC and nothing changes the call is a no-op. A set whose"
-                    + " metrics reference test-suite files (@ef/suites/...) cannot be published: suite files are"
-                    + " deleted with their suite.")
+                    + " metrics reference EF-managed files (@ef/suites/... or @ef/datasets/...) cannot be published:"
+                    + " those files are deleted with their suite or dataset.")
     @ApiResponse(
             responseCode = "200",
             description = "Metric set published (or already PUBLIC — no-op)",
@@ -249,31 +250,12 @@ public class MetricSetController {
     @ApiResponse(
             responseCode = "409",
             description = "Duplicate name (UNIQUE_CONSTRAINT_VIOLATION), or a metric references test-suite files"
-                    + " (SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET)")
+                    + " (FILE_REFERENCE_IN_SHARED_METRIC_SET)")
     public ResponseEntity<MetricSetResponseDto> publish(
             @Parameter(description = "Metric set ID") @PathVariable UUID id,
             @Valid @RequestBody MetricSetPublishRequestDto requestDto) {
 
         final MetricSetResponseDto dto = metricSetService.publish(id, requestDto);
-        return ResponseEntity.ok().eTag(etag(dto.getVersion())).body(dto);
-    }
-
-    private static String etag(Long version) {
-        if (version == null) {
-            return null;
-        }
-        return "\"" + version + "\"";
-    }
-
-    private static Long parseVersion(String ifMatch) {
-        if (ifMatch == null || ifMatch.isBlank()) {
-            throw new ValidationException("If-Match header is required for update");
-        }
-        final String trimmed = ifMatch.trim().replaceAll("^\"|\"$", "");
-        try {
-            return Long.parseLong(trimmed);
-        } catch (NumberFormatException e) {
-            throw new ValidationException("If-Match must be a version number (or quoted version), got: " + ifMatch);
-        }
+        return ResponseEntity.ok().eTag(versionHeaders.etag(dto.getVersion())).body(dto);
     }
 }

@@ -360,7 +360,7 @@ public abstract class MetricSetApiFunctionalTests extends BaseFunctionalTest {
                 MetricSetPublishRequestDto.builder().name(uniqueName()).build());
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(response.getBody()).containsEntry("code", "SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET");
+        assertThat(response.getBody()).containsEntry("code", "FILE_REFERENCE_IN_SHARED_METRIC_SET");
         assertThat(metricSetRepository
                         .findById(privateSet.getId())
                         .orElseThrow()
@@ -369,17 +369,22 @@ public abstract class MetricSetApiFunctionalTests extends BaseFunctionalTest {
     }
 
     @Test
-    @DisplayName("Writing a metric with a suite file reference into a PUBLIC set is 409; a public/ reference is fine")
+    @DisplayName("Writing a metric with a suite or dataset file reference into a PUBLIC set is 409; a public/ reference"
+            + " is fine")
     void publicSetWriteWithSuiteFileReferenceIsRefused() {
         MetricSet set = metaTestDataHelper.createMetricSet(uniqueName(), MetricSetVisibility.PUBLIC);
         String base = "/metric-sets/" + set.getId() + "/metric-definitions";
 
         ResponseEntity<Map<String, Object>> suiteRef =
                 post(base, metricWithConstant("SuiteFile", "@ef/suites/" + suite.getId() + "/doc.pdf"));
+        ResponseEntity<Map<String, Object>> datasetRef =
+                post(base, metricWithConstant("DatasetFile", "@ef/datasets/" + UUID.randomUUID() + "/doc.pdf"));
         ResponseEntity<Map<String, Object>> publicRef = post(base, metricWithConstant("PublicFile", "public/doc.pdf"));
 
         assertThat(suiteRef.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(suiteRef.getBody()).containsEntry("code", "SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET");
+        assertThat(suiteRef.getBody()).containsEntry("code", "FILE_REFERENCE_IN_SHARED_METRIC_SET");
+        assertThat(datasetRef.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(datasetRef.getBody()).containsEntry("code", "FILE_REFERENCE_IN_SHARED_METRIC_SET");
         assertThat(publicRef.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(metricDefinitionRepository.findNamesByMetricSetIds(List.of(set.getId())))
                 .containsExactly("PublicFile");
@@ -398,7 +403,7 @@ public abstract class MetricSetApiFunctionalTests extends BaseFunctionalTest {
                 MetricSetCloneRequestDto.builder().bindToSuiteId(other.getId()).build());
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(response.getBody()).containsEntry("code", "SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET");
+        assertThat(response.getBody()).containsEntry("code", "FILE_REFERENCE_IN_SHARED_METRIC_SET");
         assertThat(metricSetRepository.findAttachedPrivateSet(other.getId())).isEmpty();
     }
 

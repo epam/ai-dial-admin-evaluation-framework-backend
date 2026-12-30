@@ -37,7 +37,7 @@ The Java code never takes `SELECT ... FOR UPDATE` on a set row. What decides eac
 |------|-------|
 | Two edits of one set's name/description | optimistic `version` (`If-Match` required on `PUT /metric-sets/{id}`; `publish` writes with a `version` predicate) -> 409 `VERSION_CONFLICT` |
 | Two metric writes in one set | optional `If-Match` on `/metric-sets/{id}/metric-definitions` writes; every write bumps the set `version` (guarded by it when given) and returns it as `ETag`. Without `If-Match` the write is unconditional (the legacy suite endpoint never sends one) |
-| Two replaces of a suite's PUBLIC sets | optional `If-Match` (suite version) on `PUT /test-suites/{id}/metric-sets`; an attachment change bumps the suite `version` |
+| Two replaces of a suite's PUBLIC sets | an attachment change bumps the suite `version`, **always** guarded by the version the replace read at its start (the collision check and the cap ran against that state), so the second of two overlapping replaces gets 409 `VERSION_CONFLICT` instead of leaving their union behind. The optional `If-Match` additionally covers changes between the client's read and its PUT |
 | Two first metric adds through the legacy suite endpoint | `MetricSetService.findOrCreatePrivateSet` re-checks under the suite-row lock before creating the private set, so both adds share one set |
 | PRIVATE-set invariants otherwise (explicit create-and-bind, attach) | DB trigger `tg_test_suite_metric_sets_private_guard`; the loser gets the fixed 409 |
 | Delete a set while it is attached | FK `ON DELETE RESTRICT` (`deletePublicSet` maps it to the same 409) |
@@ -61,7 +61,8 @@ The attached sets are part of the suite's representation (`metricSetIds`), so **
 suite `version`: `PUT /test-suites/{id}/metric-sets` (when something changed), detach, `POST /metric-sets` with
 `bindToSuiteId`, set clone with `bindToSuiteId` when it creates the private set, and `DELETE` of a PRIVATE set. The
 private set created or dropped **implicitly** by the legacy `/test-suites/{id}/metric-definitions` endpoints does not
-bump it, so those clients' suite `ETag`s stay valid. The bump goes through `MetricSetSuiteProvider.bumpVersion`.
+bump it, so those clients' suite `ETag`s stay valid. The bump goes through `MetricSetSuiteProvider.bumpVersion`, which
+delegates to the suite domain's `TestSuiteConcurrencyControl` (it also owns the suite row lock).
 
 ## Name collision rule
 
@@ -79,22 +80,28 @@ PUBLIC set that a dependent suite's `overallScore`/`testCaseOverallScore` refere
 refused with `METRIC_SET_METRIC_IN_USE` (`MetricSetUsageChecker`, which reads the references through
 `ScoreReferenceValidator.referencedMetricNames`).
 
-## Suite file references
+## EF-managed file references
 
-Metric constant bindings may hold suite-scoped file references (`@ef/suites/{suiteId}/...`). Suite files are deleted
-with their suite, so `MetricSetFileRefGuard` keeps such references out of places that suite's lifecycle does not cover
-(409 `SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET`, naming the metrics):
+Metric constant bindings may hold EF-managed file references: suite files (`@ef/suites/{suiteId}/...`, deleted with
+their suite) and dataset files (`@ef/datasets/{datasetId}/...`, deleted with their dataset; a PRIVATE dataset goes with
+its suite, and a PUBLIC dataset is protected only by the suites bound to it, not by metrics referencing its files).
+`MetricSetFileRefGuard` keeps them out of places their owner's lifecycle does not cover (409
+`FILE_REFERENCE_IN_SHARED_METRIC_SET`, naming the metrics):
 
 | Operation | Rule |
 |-----------|------|
-| create/update a metric in a PUBLIC set | no suite-scoped reference at all |
+| create/update a metric in a PUBLIC set | no EF-managed reference at all |
 | publish a PRIVATE set | none of its metrics may hold one |
 | set clone as a new PUBLIC set | same |
-| set clone with `bindToSuiteId`, detach | only references to the target suite's own files |
+| set clone with `bindToSuiteId`, detach | only references to the target suite's own files; no dataset references |
 
-`public/...` and dataset references are fine everywhere. Suite clone is unaffected: it copies the files and rewrites
-`@ef/suites/{old}/` to `@ef/suites/{new}/` in the private set's copy. The prefix comes from
-`FileRefValidator.suiteRefPrefix()` (configurable bucket alias).
+`public/...` references are not managed by EF and stay allowed everywhere. Suite clone is unaffected: it copies the
+suite's files and rewrites `@ef/suites/{old}/` to `@ef/suites/{new}/` in the private set's copy. The prefixes come from
+`FileRefValidator` (`efRefPrefix`, `suiteRefPrefix`, `datasetRefPrefix`; configurable bucket alias).
+
+Note: metric bindings are passed to the metric verbatim (`BindingResolver`), so an `@ef/...` reference is not resolved
+to a DIAL file path at run time today. The guard prevents dangling references; making files usable by metrics (e.g.
+set-owned files under `@ef/metric-sets/{setId}/` plus resolution in `MetricEvaluationWorker`) is a separate change.
 
 ## Alias: `/test-suites/{id}/metric-definitions`
 
@@ -112,7 +119,9 @@ PRIVATE set deletes the set; an empty PUBLIC set is kept.
   **Never filter runs or suite reads on the stored value**: rows migrated from before metric sets still carry the
   old suite-context verdict, which nothing rewrites any more. The per-suite check covers the suite-independent
   checks too, so it alone decides (`findAllEnabledAggregatedByTestSuiteId` returns enabled metrics regardless of
-  stored validity).
+  stored validity), and set-scoped reads (`/metric-sets/{id}/metric-definitions`) report the suite-independent
+  validity recomputed from the metric's current state (`SuiteMetricContextValidator.validateSuiteIndependent`), not the
+  stored flag.
 - Binding validity against the dataset schema and the suite's response-column union is **per suite**, computed on read
   by `SuiteMetricContextValidator` (alias reads report it; `findAllEnabledAndValidAggregatedByTestSuiteId` filters on
   it). One shared metric can be valid for one suite and invalid for another.
@@ -139,7 +148,8 @@ PRIVATE set deletes the set; an empty PUBLIC set is kept.
 
 - `MetricSetSuiteProvider`, `MetricSetDependents` and `MetricSetQueryService` depend only on repositories (and each
   other) so `TestSuiteService` ↔ `MetricSetService` has no cycle; keep it that way, never inject `TestSuiteService`
-  into the metric-set services. The provider writes only two suite columns: score-reference warnings and `version`.
+  into the metric-set services. The provider writes no suite row itself: score-reference warnings go through `SuiteScoreWarningsRefresher`, the
+  row lock and `version` bump through `TestSuiteConcurrencyControl` (both suite-domain components).
 - Functional tests that attach through `MetricSetRepository` directly need a transaction **and**
   `TransactionTimestampContext.initializeIfAbsent()` when using a `TransactionTemplate`; otherwise use
   `MetaTestDataHelper.attachMetricSet`.

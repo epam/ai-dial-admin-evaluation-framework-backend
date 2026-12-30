@@ -32,6 +32,9 @@ public interface TestSuiteMetricDefinitionRepository {
 
     List<AggregatedMetricDefinition> findAllAggregatedByTestSuiteId(UUID testSuiteId);
 
+    /** Aggregated rows (with their declaration version schemas) for the given metric ids; unknown ids are absent. */
+    List<AggregatedMetricDefinition> findAggregatedByIds(Collection<UUID> ids);
+
     /**
      * Enabled metrics across the suite's attached sets, whatever their stored validity. The stored
      * {@code is_valid} is not a reliable run filter: rows from before metric sets carry a suite-context verdict

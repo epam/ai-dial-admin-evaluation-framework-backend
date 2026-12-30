@@ -26,6 +26,7 @@ import com.epam.aidial.evaluation.service.domain.exception.MetricSetErrorCode;
 import com.epam.aidial.evaluation.service.domain.exception.MetricSetRuleException;
 import com.epam.aidial.evaluation.service.domain.mapper.JsonbMapper;
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -150,10 +151,12 @@ public abstract class TestSuiteMetricSetsFunctionalTests extends BaseFunctionalT
     }
 
     @Test
-    @DisplayName("Duplicate ids and more than 20 PUBLIC sets are rejected with 400")
+    @DisplayName("Duplicate ids, a null id and more than 20 PUBLIC sets are rejected with 400")
     void putInvalidListsAreBadRequests() {
         MetricSet one = publicSetWithMetric("One");
         assertThat(putMetricSets(List.of(one.getId(), one.getId())).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(putMetricSets(Arrays.asList(one.getId(), null)).getStatusCode())
                 .isEqualTo(HttpStatus.BAD_REQUEST);
 
         List<UUID> twentyOne = IntStream.range(0, 21)
@@ -485,7 +488,7 @@ public abstract class TestSuiteMetricSetsFunctionalTests extends BaseFunctionalT
 
     @Test
     @DisplayName("A metric stored invalid before metric sets (stale suite-context verdict) runs once it is valid for"
-            + " the suite, matching what the suite's metric list reports")
+            + " the suite, matching what the suite's metric list and the set-scoped read report")
     void legacyStoredInvalidMetricRunsWhenValidInSuiteContext() {
         TestSuite fixed = metaTestDataHelper.createTestSuiteWithResponseColumns(
                 "legacy-" + UUID.randomUUID(), "[{\"name\":\"answer\",\"type\":\"STRING\"}]");
@@ -511,6 +514,17 @@ public abstract class TestSuiteMetricSetsFunctionalTests extends BaseFunctionalT
         assertThat(tsmdService.findAllEnabledAndValidAggregatedByTestSuiteId(fixed.getId()))
                 .extracting(m -> m.getName())
                 .containsExactly("UsesAnswer");
+        UUID setId = metricSetRepository
+                .findAttachedPrivateSet(fixed.getId())
+                .orElseThrow()
+                .getId();
+        TestSuiteMetricDefinitionResponseDto setScoped = restTemplate
+                .getForEntity(
+                        apiUrl("/metric-sets/" + setId + "/metric-definitions/" + metricId),
+                        TestSuiteMetricDefinitionResponseDto.class)
+                .getBody();
+        assertThat(setScoped.isValid()).isTrue();
+        assertThat(setScoped.getValidationWarnings()).isEmpty();
     }
 
     @Test

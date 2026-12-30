@@ -206,7 +206,8 @@ public class MetricSetService {
      * @throws ValidationException duplicate ids, a PRIVATE set of no suite, or more than
      *     {@code MAX_ATTACHED_PUBLIC_METRIC_SETS} PUBLIC sets
      * @throws EntityNotFoundException unknown suite or set
-     * @throws VersionConflictException {@code expectedVersion} does not match the suite's version
+     * @throws VersionConflictException {@code expectedVersion} does not match the suite's version, or the suite
+     *     changed concurrently while this replace ran (the bump is always guarded by the version it read)
      * @throws MetricSetRuleException {@code PRIVATE_METRIC_SET_ALREADY_ATTACHED} or {@code METRIC_NAME_COLLISION}
      */
     @Transactional("metaTransactionManager")
@@ -264,7 +265,10 @@ public class MetricSetService {
 
         suiteProvider.refreshScoreWarnings(suiteId);
         if (!toDetach.isEmpty() || !toAttach.isEmpty()) {
-            suiteProvider.bumpVersion(suiteId, expectedVersion);
+            // Guarded by the version this replace read, not only by a client If-Match: the collision check and the
+            // PUBLIC cap ran against that state, so a concurrent change of the suite must fail this write (409)
+            // rather than leave the union of two replaces behind.
+            suiteProvider.bumpVersion(suiteId, currentVersion);
         }
         return List.copyOf(resulting);
     }
@@ -335,8 +339,8 @@ public class MetricSetService {
      * Publishes a set: PUBLIC with optionally a new name and description in one atomic write. A no-op (already
      * PUBLIC, nothing changes) does not bump the version.
      *
-     * @throws MetricSetRuleException {@code SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET} when a metric of the set
-     *     references a test suite's files
+     * @throws MetricSetRuleException {@code FILE_REFERENCE_IN_SHARED_METRIC_SET} when a metric of the set
+     *     references EF-managed (suite or dataset) files
      * @throws ValidationException the owning suite already has {@code MAX_ATTACHED_PUBLIC_METRIC_SETS} PUBLIC sets
      */
     @Transactional("metaTransactionManager")

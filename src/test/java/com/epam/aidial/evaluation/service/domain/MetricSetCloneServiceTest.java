@@ -156,14 +156,14 @@ class MetricSetCloneServiceTest {
     @DisplayName("detach of a set whose metrics reference another suite's files changes nothing")
     void detach_foreignSuiteFileReference_changesNothing() {
         stubAttachedPublicSet();
-        doThrow(new MetricSetRuleException(MetricSetErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET, "file"))
+        doThrow(new MetricSetRuleException(MetricSetErrorCode.FILE_REFERENCE_IN_SHARED_METRIC_SET, "file"))
                 .when(fileRefGuard)
                 .assertSetCopyableInto(publicSetId, suiteId);
 
         assertThatThrownBy(() -> service.detach(suiteId, publicSetId, null))
                 .isInstanceOf(MetricSetRuleException.class)
                 .extracting(e -> ((MetricSetRuleException) e).getErrorCode())
-                .isEqualTo(MetricSetErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET);
+                .isEqualTo(MetricSetErrorCode.FILE_REFERENCE_IN_SHARED_METRIC_SET);
 
         verify(metricSetService, never()).findOrCreatePrivateSet(any(), any());
         verify(metricDefinitionRepository, never()).batchInsert(any(), anyLong());
@@ -218,7 +218,7 @@ class MetricSetCloneServiceTest {
     @DisplayName("cloneSet as a PUBLIC copy of a set with suite file references creates nothing")
     void cloneSet_public_suiteFileReference_createsNothing() {
         when(metricSetRepository.findById(privateSetId)).thenReturn(Optional.of(privateSet()));
-        doThrow(new MetricSetRuleException(MetricSetErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET, "file"))
+        doThrow(new MetricSetRuleException(MetricSetErrorCode.FILE_REFERENCE_IN_SHARED_METRIC_SET, "file"))
                 .when(fileRefGuard)
                 .assertSetShareable(privateSetId);
 

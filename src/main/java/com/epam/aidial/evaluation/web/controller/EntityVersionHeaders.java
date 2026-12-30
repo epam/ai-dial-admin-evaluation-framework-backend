@@ -29,8 +29,21 @@ public class EntityVersionHeaders {
         }
     }
 
-    /** The {@code ETag} value for a version. */
-    public String etag(long version) {
-        return "\"" + version + "\"";
+    /**
+     * The version in a mandatory {@code If-Match} header.
+     *
+     * @throws ValidationException the header is absent, blank or not a (quoted) number (HTTP 400)
+     */
+    public Long parseRequiredIfMatch(String ifMatch) {
+        final Long version = parseOptionalIfMatch(ifMatch);
+        if (version == null) {
+            throw new ValidationException("If-Match header is required for update");
+        }
+        return version;
+    }
+
+    /** The {@code ETag} value for a version; {@code null} (no header) when the version is unknown. */
+    public String etag(Long version) {
+        return version == null ? null : "\"" + version + "\"";
     }
 }

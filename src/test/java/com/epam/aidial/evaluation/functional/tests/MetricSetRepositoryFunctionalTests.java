@@ -16,6 +16,7 @@ import com.epam.aidial.evaluation.data.db.transaction.timestamp.TransactionTimes
 import com.epam.aidial.evaluation.functional.helper.MetaTestDataHelper;
 import com.epam.aidial.evaluation.functional.helper.MetricDeclarationTestDataProvider;
 import com.epam.aidial.evaluation.service.domain.MetricSetService;
+import com.epam.aidial.evaluation.service.domain.exception.VersionConflictException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -273,6 +274,43 @@ public abstract class MetricSetRepositoryFunctionalTests extends BaseFunctionalT
             assertThat(metricSetRepository.findAttachedSets(suite.getId()))
                     .extracting(MetricSet::getId)
                     .containsExactly(first);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("Two concurrent replaces of one suite's PUBLIC sets without If-Match: one commits, the other is a"
+            + " version conflict, so colliding sets are never both attached")
+    void concurrentReplacesWithoutIfMatchCommitExactlyOne() throws Exception {
+        TestSuite suite = metaTestDataHelper.createTestSuite("ms-race-replace-" + UUID.randomUUID());
+        MetricSet first =
+                metaTestDataHelper.createMetricSet("ms-race-a-" + UUID.randomUUID(), MetricSetVisibility.PUBLIC);
+        MetricSet second =
+                metaTestDataHelper.createMetricSet("ms-race-b-" + UUID.randomUUID(), MetricSetVisibility.PUBLIC);
+        metaTestDataHelper.createMetricDefinitionInSet(first.getId(), ACCURACY_ID, ACCURACY_VERSION_ID, "Faithfulness");
+        metaTestDataHelper.createMetricDefinitionInSet(
+                second.getId(), ACCURACY_ID, ACCURACY_VERSION_ID, "faithfulness");
+        CountDownLatch firstReplaced = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> firstTx = executor.submit(() -> inMetaTransaction(() -> {
+                metricSetService.replaceAttachedPublicSets(suite.getId(), List.of(first.getId()), null);
+                firstReplaced.countDown();
+                sleepQuietly(500);
+            }));
+            Future<?> secondTx = executor.submit(() -> {
+                awaitQuietly(firstReplaced);
+                inMetaTransaction(
+                        () -> metricSetService.replaceAttachedPublicSets(suite.getId(), List.of(second.getId()), null));
+            });
+
+            firstTx.get(30, TimeUnit.SECONDS);
+            assertThatThrownBy(() -> secondTx.get(30, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(VersionConflictException.class);
+            assertThat(metricSetRepository.findAttachedSets(suite.getId()))
+                    .extracting(MetricSet::getId)
+                    .containsExactly(first.getId());
         } finally {
             executor.shutdownNow();
         }

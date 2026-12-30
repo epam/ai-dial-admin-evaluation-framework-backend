@@ -53,7 +53,7 @@ Status: **Implemented**
 - **THEN** both SHALL be accepted
 
 ### Requirement: Metric definitions under a Metric Set
-The system SHALL provide `/api/v1/metric-sets/{setId}/metric-definitions` with the create, get, list, update and delete behaviour of the existing test suite metric definition endpoints, scoped to the set. It SHALL NOT offer `/aggregated` variants: the metric declaration and version schemas that an aggregated response bundles are read from the Metric Declarations endpoints (`/api/v1/metric-declarations`). A metric name SHALL be unique case-insensitively within a set, SHALL NOT contain `::`, and SHALL pin an explicit `metricDeclarationVersionId` belonging to its declaration. Hard validation (declaration/version consistency, JSONata `condition` syntax, binding shape) SHALL run on write. Every create, update and delete SHALL bump the set's `version` and return it as `ETag`; an optional `If-Match: <set version>` SHALL guard the write (HTTP 409 `VERSION_CONFLICT` when stale, nothing written). A metric of a PUBLIC set SHALL NOT reference a test suite's files (`@ef/suites/...`): HTTP 409 `SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET`.
+The system SHALL provide `/api/v1/metric-sets/{setId}/metric-definitions` with the create, get, list, update and delete behaviour of the existing test suite metric definition endpoints, scoped to the set. It SHALL NOT offer `/aggregated` variants: the metric declaration and version schemas that an aggregated response bundles are read from the Metric Declarations endpoints (`/api/v1/metric-declarations`). A metric name SHALL be unique case-insensitively within a set, SHALL NOT contain `::`, and SHALL pin an explicit `metricDeclarationVersionId` belonging to its declaration. Hard validation (declaration/version consistency, JSONata `condition` syntax, binding shape) SHALL run on write. Every create, update and delete SHALL bump the set's `version` and return it as `ETag`; an optional `If-Match: <set version>` SHALL guard the write (HTTP 409 `VERSION_CONFLICT` when stale, nothing written). A metric of a PUBLIC set SHALL NOT reference EF-managed files (`@ef/suites/...` or `@ef/datasets/...`): HTTP 409 `FILE_REFERENCE_IN_SHARED_METRIC_SET`. Get and list SHALL report each metric's suite-independent validity recomputed from its current state, not the stored flag (rows migrated from before metric sets carry an old suite-context verdict).
 Status: **Implemented**
 
 #### Scenario: Create metric in a set
@@ -64,9 +64,9 @@ Status: **Implemented**
 - **WHEN** a client writes a metric with `If-Match` older than the set's current version
 - **THEN** the system SHALL respond with HTTP 409 `VERSION_CONFLICT` and write nothing
 
-#### Scenario: Suite file reference in a PUBLIC set
-- **WHEN** a client writes a metric whose constant binding is `@ef/suites/{suiteId}/doc.pdf` into a PUBLIC set
-- **THEN** the system SHALL respond with HTTP 409 `SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET`; a `public/...` reference SHALL be accepted
+#### Scenario: EF-managed file reference in a PUBLIC set
+- **WHEN** a client writes a metric whose constant binding is `@ef/suites/{suiteId}/doc.pdf` or `@ef/datasets/{datasetId}/doc.pdf` into a PUBLIC set
+- **THEN** the system SHALL respond with HTTP 409 `FILE_REFERENCE_IN_SHARED_METRIC_SET`; a `public/...` reference SHALL be accepted
 
 #### Scenario: Duplicate name within a set
 - **WHEN** a metric with the same name (ignoring case) already exists in the set
@@ -77,7 +77,7 @@ Status: **Implemented**
 - **THEN** the system SHALL respond with HTTP 400 `VALIDATION_ERROR`
 
 ### Requirement: Attach Metric Sets to a suite
-`PUT /api/v1/test-suites/{id}/metric-sets` with `{ "metricSetIds": [...] }` SHALL replace the suite's attached PUBLIC sets (idempotent, at most 20 PUBLIC sets). PRIVATE sets attached to the suite SHALL NOT be detached by omission and SHALL NOT be required in the list; listing a PRIVATE set already attached to this suite SHALL be a no-op. The system SHALL respond 404 `NOT_FOUND` for an unknown suite or set; 409 `PRIVATE_METRIC_SET_ALREADY_ATTACHED` for a PRIVATE set attached to another suite; 400 `VALIDATION_ERROR` for a PRIVATE set attached to no suite, more than 20 PUBLIC ids or duplicates; 409 `METRIC_NAME_COLLISION` when metric names collide across the resulting attached sets (ignoring case). An optional `If-Match: <suite version>` SHALL guard the replace (HTTP 409 `VERSION_CONFLICT` when stale, nothing changed). `TestSuiteResponseDto.metricSetIds` SHALL list all attached sets. After a successful change the suite's score-reference warnings SHALL be recomputed and, when the attachments changed, the suite's `version` (and `ETag`) SHALL be bumped. Explicit attachment changes elsewhere (create PRIVATE with `bindToSuiteId`, clone with `bindToSuiteId` creating the private set, detach, delete of a PRIVATE set) SHALL bump it too; the private set created or dropped implicitly by the legacy `/test-suites/{id}/metric-definitions` endpoints SHALL NOT.
+`PUT /api/v1/test-suites/{id}/metric-sets` with `{ "metricSetIds": [...] }` SHALL replace the suite's attached PUBLIC sets (idempotent, at most 20 PUBLIC sets). PRIVATE sets attached to the suite SHALL NOT be detached by omission and SHALL NOT be required in the list; listing a PRIVATE set already attached to this suite SHALL be a no-op. The system SHALL respond 404 `NOT_FOUND` for an unknown suite or set; 409 `PRIVATE_METRIC_SET_ALREADY_ATTACHED` for a PRIVATE set attached to another suite; 400 `VALIDATION_ERROR` for a PRIVATE set attached to no suite, more than 20 PUBLIC ids or duplicates; 409 `METRIC_NAME_COLLISION` when metric names collide across the resulting attached sets (ignoring case). An optional `If-Match: <suite version>` SHALL guard the replace (HTTP 409 `VERSION_CONFLICT` when stale, nothing changed). Independently of `If-Match`, a replace that changes the attachments SHALL bump the suite version guarded by the version it read at its start, so of two overlapping replaces the second SHALL fail with HTTP 409 `VERSION_CONFLICT` rather than leave the union of both lists (which would bypass the collision check and the cap). A `null` id SHALL be HTTP 400. `TestSuiteResponseDto.metricSetIds` SHALL list all attached sets. After a successful change the suite's score-reference warnings SHALL be recomputed and, when the attachments changed, the suite's `version` (and `ETag`) SHALL be bumped. Explicit attachment changes elsewhere (create PRIVATE with `bindToSuiteId`, clone with `bindToSuiteId` creating the private set, detach, delete of a PRIVATE set) SHALL bump it too; the private set created or dropped implicitly by the legacy `/test-suites/{id}/metric-definitions` endpoints SHALL NOT.
 Status: **Implemented**
 
 #### Scenario: Attach two PUBLIC sets
@@ -108,6 +108,10 @@ Status: **Implemented**
 - **WHEN** a replace attaches or detaches at least one set
 - **THEN** the response's `version` and `ETag` SHALL be one higher than before; a replace that changes nothing SHALL keep the version
 
+#### Scenario: Overlapping replaces without If-Match
+- **WHEN** two replaces of one suite without `If-Match` run concurrently with sets that share a metric name
+- **THEN** exactly one SHALL commit and the other SHALL fail with HTTP 409 `VERSION_CONFLICT`; the colliding sets SHALL never both be attached
+
 #### Scenario: Stale If-Match on replace
 - **WHEN** the replace carries `If-Match` with a version other than the suite's current one
 - **THEN** the system SHALL respond with HTTP 409 `VERSION_CONFLICT` and the attachments SHALL be unchanged
@@ -129,12 +133,12 @@ Status: **Implemented**
 - **THEN** the system SHALL serialize the private-set creation on the suite row (`SELECT ... FOR UPDATE`, re-checked after the lock) so both adds use one private set and neither fails with `SUITE_ALREADY_HAS_PRIVATE_METRIC_SET`
 
 ### Requirement: Metric Set publish
-`POST /api/v1/metric-sets/{id}/publish` SHALL promote the set to PUBLIC (subject to name uniqueness), writing under the set's optimistic `version` (a concurrent edit yields HTTP 409 `VersionConflictException`; no explicit `SELECT ... FOR UPDATE` is taken). It accepts optional `name`/`description` and is a no-op without a `version` bump when the set is already PUBLIC and nothing changes. Publishing a PRIVATE set SHALL be refused with HTTP 409 `SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET` when any of its metrics references a test suite's files (suite files are deleted with their suite), and with HTTP 400 `VALIDATION_ERROR` when the owning suite already has 20 PUBLIC sets. There is no endpoint to move a PUBLIC set back to PRIVATE; use detach (`POST /api/v1/test-suites/{id}/metric-sets/{setId}/detach`) to give a suite its own private copy.
+`POST /api/v1/metric-sets/{id}/publish` SHALL promote the set to PUBLIC (subject to name uniqueness), writing under the set's optimistic `version` (a concurrent edit yields HTTP 409 `VersionConflictException`; no explicit `SELECT ... FOR UPDATE` is taken). It accepts optional `name`/`description` and is a no-op without a `version` bump when the set is already PUBLIC and nothing changes. Publishing a PRIVATE set SHALL be refused with HTTP 409 `FILE_REFERENCE_IN_SHARED_METRIC_SET` when any of its metrics references EF-managed files (suite files are deleted with their suite, dataset files with their dataset), and with HTTP 400 `VALIDATION_ERROR` when the owning suite already has 20 PUBLIC sets. There is no endpoint to move a PUBLIC set back to PRIVATE; use detach (`POST /api/v1/test-suites/{id}/metric-sets/{setId}/detach`) to give a suite its own private copy.
 Status: **Implemented**
 
-#### Scenario: Publish with suite file references
+#### Scenario: Publish with EF-managed file references
 - **WHEN** a PRIVATE set holds a metric with a constant binding `@ef/suites/{suiteId}/doc.pdf`
-- **THEN** publishing it SHALL respond with HTTP 409 `SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET` and the set SHALL stay PRIVATE
+- **THEN** publishing it SHALL respond with HTTP 409 `FILE_REFERENCE_IN_SHARED_METRIC_SET` and the set SHALL stay PRIVATE
 
 #### Scenario: Publish with name
 - **WHEN** a client publishes a PRIVATE set with `{ "name": "RAG quality" }`
@@ -145,7 +149,7 @@ Status: **Implemented**
 - **THEN** the system SHALL respond with HTTP 409 `UNIQUE_CONSTRAINT_VIOLATION`
 
 ### Requirement: Metric Set dependents listing, clone and detach
-`GET /api/v1/metric-sets/{id}/test-suites` SHALL return a plain array of `id`, `name`, `description` for every suite the set is attached to. `POST /api/v1/metric-sets/{id}/clone` SHALL copy the set and its metrics with fresh ids as a PUBLIC copy; when `bindToSuiteId` is given the metrics SHALL instead be copied into that suite's private set (created when missing), and a collision in the target suite yields 409 `METRIC_NAME_COLLISION`. `POST /api/v1/test-suites/{id}/metric-sets/{setId}/detach` SHALL turn an attached PUBLIC set into the suite's own copy: when the suite has no private set a PRIVATE clone becomes its private set, otherwise the metrics are copied into the existing private set; the PUBLIC set SHALL then be removed from the suite's attachments and otherwise remain unchanged; 409 when the set is PRIVATE or not attached, 409 `METRIC_NAME_COLLISION` on a collision. Copies SHALL NOT carry references to a test suite's files outside that suite's lifecycle: a PUBLIC copy SHALL hold none, and a copy into a suite (clone with `bindToSuiteId`, detach) SHALL reference only that suite's own files, else HTTP 409 `SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET` and nothing is changed.
+`GET /api/v1/metric-sets/{id}/test-suites` SHALL return a plain array of `id`, `name`, `description` for every suite the set is attached to. `POST /api/v1/metric-sets/{id}/clone` SHALL copy the set and its metrics with fresh ids as a PUBLIC copy; when `bindToSuiteId` is given the metrics SHALL instead be copied into that suite's private set (created when missing), and a collision in the target suite yields 409 `METRIC_NAME_COLLISION`. `POST /api/v1/test-suites/{id}/metric-sets/{setId}/detach` SHALL turn an attached PUBLIC set into the suite's own copy: when the suite has no private set a PRIVATE clone becomes its private set, otherwise the metrics are copied into the existing private set; the PUBLIC set SHALL then be removed from the suite's attachments and otherwise remain unchanged; 409 when the set is PRIVATE or not attached, 409 `METRIC_NAME_COLLISION` on a collision. Copies SHALL NOT carry EF-managed file references outside their owner's lifecycle: a PUBLIC copy SHALL hold none, and a copy into a suite (clone with `bindToSuiteId`, detach) SHALL reference only that suite's own files and no dataset files, else HTTP 409 `FILE_REFERENCE_IN_SHARED_METRIC_SET` and nothing is changed.
 Status: **Implemented**
 
 #### Scenario: Dependents
@@ -178,7 +182,7 @@ Status: **Implemented**
 
 #### Scenario: Copy into a suite referencing another suite's files
 - **WHEN** suite A's private set holds a metric referencing `@ef/suites/{A}/doc.pdf` and a client clones it with `bindToSuiteId` of suite B
-- **THEN** the system SHALL respond with HTTP 409 `SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET` and B SHALL not gain a private set
+- **THEN** the system SHALL respond with HTTP 409 `FILE_REFERENCE_IN_SHARED_METRIC_SET` and B SHALL not gain a private set
 
 ### Requirement: Dependent suites are refreshed on Metric Set change
 When the metrics of a set are created, updated or deleted, the system SHALL refresh the overall-score reference warnings of every suite the set is attached to, synchronously, in ascending suite id order, in the edit's transaction. A refresh failure SHALL fail the edit: the refresh writes to the suite rows, and a failed statement aborts the PostgreSQL transaction, so a failing suite cannot be isolated from the edit or from the other suites. A change of the set's name or description affects no suite and SHALL NOT refresh any. Binding validity against each suite's dataset schema and response-column union is evaluated per suite when the metrics are read (see `tsmd-validation`), so no stored per-suite state needs rewriting.
@@ -222,6 +226,7 @@ Status: **Implemented**
 - Services: `MetricSetService` (CRUD, visibility, publish, attach/replace, private-set helpers), `MetricSetMetricDefinitionService` (set-scoped metric CRUD), `MetricSetCloneService` (set clone, detach, suite-clone planning), `MetricNameCollisionChecker`, `MetricSetUsageChecker`, `MetricSetDependents`, `MetricSetSuiteProvider`, `MetricSetQueryService` (see `docs/patterns/metric-sets.md`).
 - Web: `MetricSetController` (`/api/v1/metric-sets`), `MetricSetMetricDefinitionController`, `TestSuiteController.replaceMetricSets` / `detachMetricSet`; rule violations are `MetricSetRuleException` mapped by `DefaultExceptionHandler`, which also maps the trigger's `P0001` messages.
 - OpenAPI: example files `api-v1-metric-sets-*` and `api-v1-test-suites-id-metric-sets-*` under `src/main/resources/openapi/examples/`; list parameters registered in `OpenApiQueryParamCustomizer`.
-- Suite file references: `MetricSetFileRefGuard` (scan via `TestSuiteMetricDefinitionRepository.findBindingsContaining`, ids parsed by `FileRefValidator.findReferencedSuiteIds`).
-- Concurrency: `MetricSetService.findOrCreatePrivateSet` locks the suite row via `MetricSetSuiteProvider.lockSuite`; suite `version` bumps via `MetricSetSuiteProvider.bumpVersion` (`TestSuiteRepository.bumpVersion`); set-scoped metric writes return `MetricDefinitionWriteResult` (definition + set version for the `ETag`); `If-Match` parsing in `EntityVersionHeaders`.
+- EF-managed file references: `MetricSetFileRefGuard` (scan via `TestSuiteMetricDefinitionRepository.findBindingsContaining`, owners parsed by `FileRefValidator.findReferencedSuiteIds` / `findReferencedDatasetIds`).
+- Set-scoped validity on read: `SuiteMetricContextValidator.validateSuiteIndependent` over `TestSuiteMetricDefinitionRepository.findAggregatedByIds`.
+- Concurrency: `MetricSetService.findOrCreatePrivateSet` locks the suite row via `MetricSetSuiteProvider.lockSuite`; suite row lock and `version` bumps via `MetricSetSuiteProvider` delegating to the suite domain's `TestSuiteConcurrencyControl` (`TestSuiteRepository.lockById` / `bumpVersion`); set-scoped metric writes return `MetricDefinitionWriteResult` (definition + set version for the `ETag`); `If-Match` parsing in `EntityVersionHeaders`.
 - Tests: `MetricSetApiFunctionalTests`, `MetricSetRepositoryFunctionalTests` (including the concurrent-attach and concurrent first-add races), `TestSuiteMetricSetsFunctionalTests`, `AddMetricSetsMigrationTest`, `MetricSetCloneServiceTest`, `MetricSetServiceTest`, `MetricNameCollisionCheckerTest`, `MetricSetFileRefGuardTest`.

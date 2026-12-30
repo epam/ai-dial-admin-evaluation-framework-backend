@@ -69,6 +69,20 @@ public class SuiteMetricContextValidator {
     }
 
     /**
+     * The suite-independent part only (declaration/version schemas, binding shape; no column checks), recomputed from
+     * the metric's current state. This is what a set-scoped read reports: the stored {@code is_valid} of rows migrated
+     * from before metric sets still carries an old suite-context verdict.
+     */
+    public ValidationResult validateSuiteIndependent(AggregatedMetricDefinition tsmd) {
+        return metricDefinitionValidationService.validateWithoutSuiteContext(
+                parseBindings(tsmd.getConfigBindings(), tsmd.getId()),
+                parseBindings(tsmd.getInputBindings(), tsmd.getId()),
+                tsmd.getVersionConfigSchema(),
+                tsmd.getVersionInputSchema(),
+                tsmd.getVersionOutputSchema());
+    }
+
+    /**
      * Validation result per metric id for the given metrics (the suite's full union) in the suite's context,
      * including the duplicate-name flag.
      */

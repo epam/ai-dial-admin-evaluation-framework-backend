@@ -55,7 +55,7 @@ public class MetricSetMetricDefinitionController {
             summary = "Create a metric definition in a metric set",
             description = "Adds a metric definition to the set. The client must supply metricDeclarationVersionId"
                     + " explicitly. The name must not exist in another set attached to any suite this set is"
-                    + " attached to. A metric of a PUBLIC set must not reference test-suite files (@ef/suites/...)."
+                    + " attached to. A metric of a PUBLIC set must not reference EF-managed files (@ef/suites/... or @ef/datasets/...)."
                     + " Every write bumps the set version, returned as ETag; send it as If-Match on the next write"
                     + " to guard against concurrent edits.")
     @ApiResponse(
@@ -71,7 +71,7 @@ public class MetricSetMetricDefinitionController {
             responseCode = "409",
             description = "Duplicate name in the set (UNIQUE_CONSTRAINT_VIOLATION), a name collision with another"
                     + " set attached to a dependent suite (METRIC_NAME_COLLISION), a test-suite file reference in a"
-                    + " PUBLIC set (SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET), or a stale If-Match"
+                    + " PUBLIC set (FILE_REFERENCE_IN_SHARED_METRIC_SET), or a stale If-Match"
                     + " (VERSION_CONFLICT)")
     public ResponseEntity<TestSuiteMetricDefinitionResponseDto> create(
             @Parameter(description = "Metric set ID") @PathVariable UUID metricSetId,
@@ -147,7 +147,7 @@ public class MetricSetMetricDefinitionController {
     @ApiResponse(
             responseCode = "409",
             description = "Duplicate name, METRIC_NAME_COLLISION, METRIC_SET_METRIC_IN_USE,"
-                    + " SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET, or VERSION_CONFLICT")
+                    + " FILE_REFERENCE_IN_SHARED_METRIC_SET, or VERSION_CONFLICT")
     public ResponseEntity<TestSuiteMetricDefinitionResponseDto> update(
             @Parameter(description = "Metric set ID") @PathVariable UUID metricSetId,
             @Parameter(description = "Metric definition ID") @PathVariable UUID id,

@@ -239,4 +239,19 @@ class FileRefValidatorTest {
             assertThat(validator.findReferencedSuiteIds("")).isEmpty();
         }
     }
+
+    @Nested
+    @DisplayName("findReferencedDatasetIds — dataset-scoped refs inside arbitrary text")
+    class FindReferencedDatasetIds {
+
+        @Test
+        @DisplayName("Returns only dataset owners and ignores suite and public refs")
+        void returnsDatasetIdsOnly() {
+            final String json = "[\"" + BUCKET_ALIAS + "/datasets/d-1/a.pdf\",\"" + BUCKET_ALIAS
+                    + "/suites/s-1/b.pdf\",\"public/c.pdf\"]";
+
+            assertThat(validator.findReferencedDatasetIds(json)).containsExactly("d-1");
+            assertThat(validator.efRefPrefix()).isEqualTo(BUCKET_ALIAS + "/");
+        }
+    }
 }

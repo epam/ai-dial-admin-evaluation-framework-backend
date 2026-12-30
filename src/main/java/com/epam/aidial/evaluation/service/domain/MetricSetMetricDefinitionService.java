@@ -2,6 +2,7 @@ package com.epam.aidial.evaluation.service.domain;
 
 import com.epam.aidial.evaluation.data.db.exception.InvalidFilterException;
 import com.epam.aidial.evaluation.data.db.exception.OptimisticLockException;
+import com.epam.aidial.evaluation.data.db.model.AggregatedMetricDefinition;
 import com.epam.aidial.evaluation.data.db.model.MetricDeclarationVersion;
 import com.epam.aidial.evaluation.data.db.model.MetricSet;
 import com.epam.aidial.evaluation.data.db.model.MetricSetVisibility;
@@ -31,8 +32,11 @@ import com.epam.aidial.evaluation.service.domain.mapper.TestSuiteMetricDefinitio
 import com.epam.aidial.evaluation.service.domain.sort.SortParser;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -50,8 +54,9 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>Writes take no explicit row lock (the set's {@code version} bump locks the set row until commit, so writers of
  * one set queue). A create or rename checks the name against the other sets of every suite the set is
  * attached to (one query, PUBLIC and PRIVATE sets alike; best-effort, so a concurrent clash is still flagged on the
- * suite's metrics and refused at run creation). A metric written into a PUBLIC set must not reference a test suite's
- * files ({@link MetricSetFileRefGuard}). Every write bumps the set's {@code version}, guarded by the client's
+ * suite's metrics and refused at run creation). A metric written into a PUBLIC set must not reference EF-managed
+ * files, suite or dataset ({@link MetricSetFileRefGuard}). Reads report the suite-independent validity recomputed
+ * from the metric's current state, not the stored flag. Every write bumps the set's {@code version}, guarded by the client's
  * optional {@code If-Match} ({@code expectedVersion}), and refreshes the attached suites' score warnings.
  */
 @Slf4j
@@ -73,6 +78,7 @@ public class MetricSetMetricDefinitionService {
     private final MetricSetUsageChecker usageChecker;
     private final MetricSetDependents dependents;
     private final MetricSetFileRefGuard fileRefGuard;
+    private final SuiteMetricContextValidator contextValidator;
 
     /**
      * @param expectedVersion the set version from the client's {@code If-Match}, or {@code null} for no check
@@ -108,10 +114,12 @@ public class MetricSetMetricDefinitionService {
 
     @Transactional(value = "metaTransactionManager", readOnly = true)
     public TestSuiteMetricDefinitionResponseDto getById(UUID metricSetId, UUID id) {
-        return repository
+        final TestSuiteMetricDefinitionResponseDto dto = repository
                 .findByIdAndMetricSetId(id, metricSetId)
                 .map(mapper::toDto)
                 .orElseThrow(() -> metricNotFound(id));
+        applySuiteIndependentValidity(List.of(dto));
+        return dto;
     }
 
     @Transactional(value = "metaTransactionManager", readOnly = true)
@@ -127,7 +135,10 @@ public class MetricSetMetricDefinitionService {
         try {
             final Page<TestSuiteMetricDefinition> result =
                     repository.findAllByMetricSetId(metricSetId, pageRequest, filters, includeTotalCount);
-            return PageResponseMapper.from(result, mapper::toDto, includeTotalCount);
+            final PageResponseDto<TestSuiteMetricDefinitionResponseDto> response =
+                    PageResponseMapper.from(result, mapper::toDto, includeTotalCount);
+            applySuiteIndependentValidity(response.getContent());
+            return response;
         } catch (InvalidFilterException ex) {
             throw new FilterValidationException(ex.getMessage(), ex.getDetails());
         }
@@ -223,7 +234,33 @@ public class MetricSetMetricDefinitionService {
         entity.setValidationWarnings(warningsSerializer.serializeWarnings(result.getWarnings()));
     }
 
-    /** A PUBLIC set is shared by many suites, so its metrics must not depend on one suite's files. */
+    /**
+     * Replaces each metric's stored validity with its suite-independent validity recomputed now, so legacy rows
+     * (stored verdict included the old suite-context checks) read correctly. Suite-context validity is reported by the
+     * suite-scoped endpoints.
+     */
+    private void applySuiteIndependentValidity(List<TestSuiteMetricDefinitionResponseDto> dtos) {
+        if (dtos.isEmpty()) {
+            return;
+        }
+        final Map<UUID, AggregatedMetricDefinition> aggregated =
+                repository
+                        .findAggregatedByIds(dtos.stream()
+                                .map(TestSuiteMetricDefinitionResponseDto::getId)
+                                .toList())
+                        .stream()
+                        .collect(Collectors.toMap(AggregatedMetricDefinition::getId, Function.identity()));
+        for (TestSuiteMetricDefinitionResponseDto dto : dtos) {
+            final AggregatedMetricDefinition tsmd = aggregated.get(dto.getId());
+            if (tsmd != null) {
+                final ValidationResult result = contextValidator.validateSuiteIndependent(tsmd);
+                dto.setValid(result.isValid());
+                dto.setValidationWarnings(result.getWarnings());
+            }
+        }
+    }
+
+    /** A PUBLIC set is shared by many suites, so its metrics must not depend on EF-managed (suite or dataset) files. */
     private void assertShareableIfPublic(MetricSet set, TestSuiteMetricDefinition entity) {
         if (set.getVisibility() == MetricSetVisibility.PUBLIC) {
             fileRefGuard.assertShareable(entity.getName(), entity.getConfigBindings(), entity.getInputBindings());

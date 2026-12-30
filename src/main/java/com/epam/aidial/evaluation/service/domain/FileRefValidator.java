@@ -160,9 +160,19 @@ public class FileRefValidator {
         return ref.startsWith(fileStorageProperties.getBucketAlias() + "/" + DATASETS_SEGMENT + "/");
     }
 
+    /** The prefix every EF-managed file reference starts with, e.g. {@code @ef/} (suite and dataset files). */
+    public String efRefPrefix() {
+        return fileStorageProperties.getBucketAlias() + "/";
+    }
+
     /** The prefix every suite-scoped file reference starts with, e.g. {@code @ef/suites/}. */
     public String suiteRefPrefix() {
-        return fileStorageProperties.getBucketAlias() + "/" + SUITES_SEGMENT + "/";
+        return efRefPrefix() + SUITES_SEGMENT + "/";
+    }
+
+    /** The prefix every dataset-scoped file reference starts with, e.g. {@code @ef/datasets/}. */
+    public String datasetRefPrefix() {
+        return efRefPrefix() + DATASETS_SEGMENT + "/";
     }
 
     /**
@@ -171,11 +181,19 @@ public class FileRefValidator {
      * by {@code /}, in order of first appearance.
      */
     public Set<String> findReferencedSuiteIds(String text) {
+        return findOwnerIds(text, suiteRefPrefix());
+    }
+
+    /** Same as {@link #findReferencedSuiteIds} for dataset-scoped references ({@link #datasetRefPrefix()}). */
+    public Set<String> findReferencedDatasetIds(String text) {
+        return findOwnerIds(text, datasetRefPrefix());
+    }
+
+    private static Set<String> findOwnerIds(String text, String prefix) {
         if (text == null || text.isEmpty()) {
             return Set.of();
         }
-        final String prefix = suiteRefPrefix();
-        final Set<String> suiteIds = new LinkedHashSet<>();
+        final Set<String> ownerIds = new LinkedHashSet<>();
         int from = text.indexOf(prefix);
         while (from >= 0) {
             final int idStart = from + prefix.length();
@@ -184,11 +202,11 @@ public class FileRefValidator {
                 idEnd++;
             }
             if (idEnd > idStart && idEnd < text.length() && text.charAt(idEnd) == '/') {
-                suiteIds.add(text.substring(idStart, idEnd));
+                ownerIds.add(text.substring(idStart, idEnd));
             }
             from = text.indexOf(prefix, idStart);
         }
-        return suiteIds;
+        return ownerIds;
     }
 
     private static boolean isIdChar(char c) {

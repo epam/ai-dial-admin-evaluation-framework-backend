@@ -218,6 +218,15 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
     }
 
     @Override
+    public List<AggregatedMetricDefinition> findAggregatedByIds(Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return fetchAggregated(TEST_SUITE_METRIC_DEFINITIONS.ID.in(
+                ids.stream().map(UUID::toString).toList()));
+    }
+
+    @Override
     public List<AggregatedMetricDefinition> findAllEnabledAggregatedByTestSuiteId(UUID testSuiteId) {
         return fetchAggregated(suiteScope(testSuiteId).and(TEST_SUITE_METRIC_DEFINITIONS.IS_ENABLED.isTrue()));
     }

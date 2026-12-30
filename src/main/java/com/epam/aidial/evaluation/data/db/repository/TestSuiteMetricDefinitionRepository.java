@@ -15,7 +15,8 @@ import java.util.UUID;
 /**
  * Metric definitions are owned by a Metric Set. Methods named {@code ...TestSuiteId} read the union over the
  * sets attached to the suite (via {@code test_suite_metric_sets}); methods named {@code ...MetricSetId} read one
- * set. Results of the suite-scoped reads carry the requested suite id as transient context.
+ * set. A metric definition has no suite of its own: the suite a suite-scoped read was made through is context the
+ * caller already holds.
  */
 public interface TestSuiteMetricDefinitionRepository {
 
@@ -74,4 +75,10 @@ public interface TestSuiteMetricDefinitionRepository {
 
     /** Same as {@link #findBatchByTestSuiteId(UUID, int, int)} but for a single set. */
     List<TestSuiteMetricDefinition> findBatchByMetricSetId(UUID metricSetId, int offset, int limit);
+
+    /**
+     * Metric definitions of the set whose config or input bindings contain {@code fragment} as plain text, by name.
+     * Only {@code name}, {@code configBindings} and {@code inputBindings} are populated.
+     */
+    List<TestSuiteMetricDefinition> findBindingsContaining(UUID metricSetId, String fragment);
 }

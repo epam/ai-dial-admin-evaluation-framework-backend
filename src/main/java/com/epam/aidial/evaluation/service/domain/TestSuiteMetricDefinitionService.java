@@ -23,6 +23,7 @@ import com.epam.aidial.evaluation.service.domain.filter.FilterParser;
 import com.epam.aidial.evaluation.service.domain.mapper.TestSuiteMetricDefinitionMapper;
 import com.epam.aidial.evaluation.service.domain.sort.SortParser;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -58,6 +59,7 @@ public class TestSuiteMetricDefinitionService {
     private final MetricSetMetricDefinitionService setMetricDefinitionService;
     private final MetricSetSuiteProvider suiteProvider;
     private final SuiteMetricContextValidator contextValidator;
+    private final MetricNameCollisionChecker collisionChecker;
     private final TestSuiteMetricDefinitionMapper mapper;
     private final SortParser sortParser;
     private final FilterParser filterParser;
@@ -69,7 +71,8 @@ public class TestSuiteMetricDefinitionService {
         suiteProvider.getSuite(testSuiteId);
 
         final MetricSet target = metricSetService.findOrCreatePrivateSet(testSuiteId, jwt);
-        final TestSuiteMetricDefinitionResponseDto created = setMetricDefinitionService.create(target.getId(), dto);
+        final TestSuiteMetricDefinitionResponseDto created =
+                setMetricDefinitionService.create(target.getId(), dto, null).metricDefinition();
         return getById(testSuiteId, created.getId());
     }
 
@@ -78,7 +81,7 @@ public class TestSuiteMetricDefinitionService {
         log.debug("Fetching metric definition by id: {} for suite: {}", id, testSuiteId);
         final TestSuiteMetricDefinitionResponseDto dto = repository
                 .findByIdAndTestSuiteId(id, testSuiteId)
-                .map(mapper::toDto)
+                .map(tsmd -> mapper.toDto(tsmd, testSuiteId))
                 .orElseThrow(() -> metricNotFound(id));
         applySuiteContext(testSuiteId, List.of(dto));
         return dto;
@@ -89,7 +92,7 @@ public class TestSuiteMetricDefinitionService {
         log.debug("Fetching aggregated metric definition by id: {} for suite: {}", id, testSuiteId);
         return repository
                 .findAggregatedByIdAndTestSuiteId(id, testSuiteId)
-                .map(mapper::toAggregatedDto)
+                .map(tsmd -> mapper.toAggregatedDto(tsmd, testSuiteId))
                 .orElseThrow(() -> metricNotFound(id));
     }
 
@@ -97,7 +100,7 @@ public class TestSuiteMetricDefinitionService {
     public List<AggregatedMetricDefinitionResponseDto> listAggregated(UUID testSuiteId) {
         log.debug("Listing aggregated metric definitions for suite: {}", testSuiteId);
         return repository.findAllAggregatedByTestSuiteId(testSuiteId).stream()
-                .map(mapper::toAggregatedDto)
+                .map(tsmd -> mapper.toAggregatedDto(tsmd, testSuiteId))
                 .toList();
     }
 
@@ -116,7 +119,7 @@ public class TestSuiteMetricDefinitionService {
             final Page<TestSuiteMetricDefinition> resultPage =
                     repository.findAll(testSuiteId, pageRequest, filters, includeTotalCount);
             final PageResponseDto<TestSuiteMetricDefinitionResponseDto> response =
-                    PageResponseMapper.from(resultPage, mapper::toDto, includeTotalCount);
+                    PageResponseMapper.from(resultPage, tsmd -> mapper.toDto(tsmd, testSuiteId), includeTotalCount);
             applySuiteContext(testSuiteId, response.getContent());
             return response;
         } catch (InvalidFilterException ex) {
@@ -131,7 +134,7 @@ public class TestSuiteMetricDefinitionService {
         suiteProvider.getSuite(testSuiteId);
         final TestSuiteMetricDefinition existing = requireInUnion(testSuiteId, id);
 
-        setMetricDefinitionService.update(existing.getMetricSetId(), id, dto);
+        setMetricDefinitionService.update(existing.getMetricSetId(), id, dto, null);
         return getById(testSuiteId, id);
     }
 
@@ -141,13 +144,16 @@ public class TestSuiteMetricDefinitionService {
         suiteProvider.getSuite(testSuiteId);
         final TestSuiteMetricDefinition existing = requireInUnion(testSuiteId, id);
 
-        setMetricDefinitionService.delete(existing.getMetricSetId(), id);
+        setMetricDefinitionService.delete(existing.getMetricSetId(), id, null);
         metricSetService.deletePrivateSetIfEmpty(existing.getMetricSetId());
     }
 
     /**
      * The suite's metrics that may run: enabled, valid on their own and valid in this suite's context (dataset
-     * schema and response-column union), across all attached sets.
+     * schema and response-column union), across all attached sets. A name that exists in more than one attached set
+     * (possible after a concurrent write, see {@link MetricNameCollisionChecker}) is skipped entirely, because its
+     * {@code metric::<name>::...} result columns would collide; {@code createRun} refuses such a suite, so this only
+     * matters when the duplicate appeared after the run was created.
      */
     @Transactional(value = "metaTransactionManager", readOnly = true)
     public List<AggregatedMetricDefinition> findAllEnabledAndValidAggregatedByTestSuiteId(UUID testSuiteId) {
@@ -156,8 +162,16 @@ public class TestSuiteMetricDefinitionService {
         if (candidates.isEmpty()) {
             return candidates;
         }
+        final Set<String> duplicateNames = Set.copyOf(collisionChecker.findDuplicateNames(testSuiteId));
+        if (!duplicateNames.isEmpty()) {
+            log.warn(
+                    "Skipping metric(s) {} of test suite {}: the name exists in more than one attached metric set",
+                    duplicateNames,
+                    testSuiteId);
+        }
         final SuiteMetricContext context = contextValidator.contextOf(suiteProvider.getSuite(testSuiteId));
         return candidates.stream()
+                .filter(tsmd -> !hasDuplicatedName(tsmd, duplicateNames))
                 .filter(tsmd -> contextValidator.validate(tsmd, context).isValid())
                 .toList();
     }
@@ -183,6 +197,11 @@ public class TestSuiteMetricDefinitionService {
                 dto.setValidationWarnings(result.getWarnings());
             }
         }
+    }
+
+    private static boolean hasDuplicatedName(AggregatedMetricDefinition tsmd, Set<String> lowerCaseDuplicates) {
+        return tsmd.getName() != null
+                && lowerCaseDuplicates.contains(tsmd.getName().toLowerCase(Locale.ROOT));
     }
 
     private TestSuiteMetricDefinition requireInUnion(UUID testSuiteId, UUID id) {

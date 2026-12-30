@@ -139,8 +139,7 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
                 .join(METRIC_DECLARATIONS)
                 .on(TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID.eq(METRIC_DECLARATIONS.ID))
                 .where(TEST_SUITE_METRIC_DEFINITIONS.ID.eq(id.toString()).and(suiteScope(testSuiteId)))
-                .fetchOptional(this::mapWithDeclarationName)
-                .map(tsmd -> withTestSuiteId(tsmd, testSuiteId));
+                .fetchOptional(this::mapWithDeclarationName);
     }
 
     @Override
@@ -205,7 +204,7 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
                 .where(TEST_SUITE_METRIC_DEFINITIONS.ID.eq(id.toString()).and(suiteScope(testSuiteId)))
                 .fetchResultSet()) {
             if (rs.next()) {
-                return Optional.of(withTestSuiteId(aggregatedRowMapper.mapRow(rs, 0), testSuiteId));
+                return Optional.of(aggregatedRowMapper.mapRow(rs, 0));
             }
             return Optional.empty();
         } catch (SQLException ex) {
@@ -215,16 +214,14 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
 
     @Override
     public List<AggregatedMetricDefinition> findAllAggregatedByTestSuiteId(UUID testSuiteId) {
-        return fetchAggregated(suiteScope(testSuiteId), testSuiteId);
+        return fetchAggregated(suiteScope(testSuiteId));
     }
 
     @Override
     public List<AggregatedMetricDefinition> findAllEnabledAndValidAggregatedByTestSuiteId(UUID testSuiteId) {
-        return fetchAggregated(
-                suiteScope(testSuiteId)
-                        .and(TEST_SUITE_METRIC_DEFINITIONS.IS_ENABLED.isTrue())
-                        .and(TEST_SUITE_METRIC_DEFINITIONS.IS_VALID.isTrue()),
-                testSuiteId);
+        return fetchAggregated(suiteScope(testSuiteId)
+                .and(TEST_SUITE_METRIC_DEFINITIONS.IS_ENABLED.isTrue())
+                .and(TEST_SUITE_METRIC_DEFINITIONS.IS_VALID.isTrue()));
     }
 
     @Override
@@ -243,7 +240,7 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
     @Override
     public Page<TestSuiteMetricDefinition> findAll(
             UUID testSuiteId, PageRequest pageRequest, List<FilterCondition> filters, boolean includeTotalCount) {
-        return findPage(suiteScope(testSuiteId), testSuiteId, pageRequest, filters, includeTotalCount);
+        return findPage(suiteScope(testSuiteId), pageRequest, filters, includeTotalCount);
     }
 
     @Override
@@ -251,18 +248,13 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
             UUID metricSetId, PageRequest pageRequest, List<FilterCondition> filters, boolean includeTotalCount) {
         return findPage(
                 TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID.eq(metricSetId.toString()),
-                null,
                 pageRequest,
                 filters,
                 includeTotalCount);
     }
 
     private Page<TestSuiteMetricDefinition> findPage(
-            Condition scope,
-            UUID testSuiteId,
-            PageRequest pageRequest,
-            List<FilterCondition> filters,
-            boolean includeTotalCount) {
+            Condition scope, PageRequest pageRequest, List<FilterCondition> filters, boolean includeTotalCount) {
         if (pageRequest == null) {
             throw new IllegalArgumentException("pageRequest must not be null");
         }
@@ -276,8 +268,7 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
         int limit = PageRequestSqlBuilder.limit(pageRequest);
         long offset = PageRequestSqlBuilder.offset(pageRequest);
 
-        List<TestSuiteMetricDefinition> content = dsl
-                .select(
+        List<TestSuiteMetricDefinition> content = dsl.select(
                         TEST_SUITE_METRIC_DEFINITIONS.ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_DECLARATION_ID,
@@ -299,10 +290,7 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
                 .orderBy(orderBy)
                 .limit(limit)
                 .offset(offset)
-                .fetch(this::mapWithDeclarationName)
-                .stream()
-                .map(tsmd -> withTestSuiteId(tsmd, testSuiteId))
-                .toList();
+                .fetch(this::mapWithDeclarationName);
 
         return includeTotalCount ? Page.of(content, pageRequest, totalCount) : Page.withoutTotal(content, pageRequest);
     }
@@ -413,14 +401,37 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
 
     @Override
     public List<TestSuiteMetricDefinition> findBatchByTestSuiteId(UUID testSuiteId, int offset, int limit) {
-        return findBatch(suiteScope(testSuiteId), offset, limit).stream()
-                .map(tsmd -> withTestSuiteId(tsmd, testSuiteId))
-                .toList();
+        return findBatch(suiteScope(testSuiteId), offset, limit);
     }
 
     @Override
     public List<TestSuiteMetricDefinition> findBatchByMetricSetId(UUID metricSetId, int offset, int limit) {
         return findBatch(TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID.eq(metricSetId.toString()), offset, limit);
+    }
+
+    @Override
+    public List<TestSuiteMetricDefinition> findBindingsContaining(UUID metricSetId, String fragment) {
+        // Plain substring match on the JSON text (LIKE wildcards in the fragment are escaped by contains()).
+        return dsl.select(
+                        TEST_SUITE_METRIC_DEFINITIONS.NAME,
+                        TEST_SUITE_METRIC_DEFINITIONS.CONFIG_BINDINGS,
+                        TEST_SUITE_METRIC_DEFINITIONS.INPUT_BINDINGS)
+                .from(TEST_SUITE_METRIC_DEFINITIONS)
+                .where(TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID.eq(metricSetId.toString()))
+                .and(TEST_SUITE_METRIC_DEFINITIONS
+                        .CONFIG_BINDINGS
+                        .cast(String.class)
+                        .contains(fragment)
+                        .or(TEST_SUITE_METRIC_DEFINITIONS
+                                .INPUT_BINDINGS
+                                .cast(String.class)
+                                .contains(fragment)))
+                .orderBy(TEST_SUITE_METRIC_DEFINITIONS.NAME.asc())
+                .fetch(r -> TestSuiteMetricDefinition.builder()
+                        .name(r.get(TEST_SUITE_METRIC_DEFINITIONS.NAME))
+                        .configBindings(toJsonString(r.get(TEST_SUITE_METRIC_DEFINITIONS.CONFIG_BINDINGS)))
+                        .inputBindings(toJsonString(r.get(TEST_SUITE_METRIC_DEFINITIONS.INPUT_BINDINGS)))
+                        .build());
     }
 
     private List<TestSuiteMetricDefinition> findBatch(Condition scope, int offset, int limit) {
@@ -484,21 +495,7 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
         return count != null ? count : 0L;
     }
 
-    /**
-     * Suite-scoped reads span several sets, so the suite id is not a column of the row; it is the id the
-     * caller asked for and is stamped on the result as transient context.
-     */
-    private static TestSuiteMetricDefinition withTestSuiteId(TestSuiteMetricDefinition tsmd, UUID testSuiteId) {
-        tsmd.setTestSuiteId(testSuiteId);
-        return tsmd;
-    }
-
-    private static AggregatedMetricDefinition withTestSuiteId(AggregatedMetricDefinition tsmd, UUID testSuiteId) {
-        tsmd.setTestSuiteId(testSuiteId);
-        return tsmd;
-    }
-
-    private List<AggregatedMetricDefinition> fetchAggregated(Condition condition, UUID testSuiteId) {
+    private List<AggregatedMetricDefinition> fetchAggregated(Condition condition) {
         try (ResultSet rs = dsl.select(
                         TEST_SUITE_METRIC_DEFINITIONS.ID,
                         TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID,
@@ -534,7 +531,7 @@ public class PostgresTestSuiteMetricDefinitionRepository implements TestSuiteMet
             List<AggregatedMetricDefinition> results = new ArrayList<>();
             int rowNum = 0;
             while (rs.next()) {
-                results.add(withTestSuiteId(aggregatedRowMapper.mapRow(rs, rowNum++), testSuiteId));
+                results.add(aggregatedRowMapper.mapRow(rs, rowNum++));
             }
             return results;
         } catch (SQLException ex) {

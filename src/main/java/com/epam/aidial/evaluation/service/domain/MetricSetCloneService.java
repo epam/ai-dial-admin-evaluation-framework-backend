@@ -41,8 +41,10 @@ import org.springframework.transaction.annotation.Transactional;
  * suite's private set", also used by detach), and the set handling of a suite clone. Copies get fresh metric ids and
  * keep the source's stored validity; the source is never modified.
  *
- * <p>Takes no row locks (see {@link MetricSetService}). Depends only on repositories, {@link MetricSetService} and
- * the suite provider, never on {@code TestSuiteService}.
+ * <p>A suite's private set is found or created through {@link MetricSetService#findOrCreatePrivateSet}, which
+ * serializes creation on the suite row. Metrics that reference a test suite's files are not copied anywhere that
+ * suite's lifecycle does not cover ({@link MetricSetFileRefGuard}). Depends only on repositories,
+ * {@link MetricSetService} and the suite provider, never on {@code TestSuiteService}.
  */
 @Slf4j
 @Service
@@ -57,6 +59,7 @@ public class MetricSetCloneService {
     private final MetricSetService metricSetService;
     private final MetricSetSuiteProvider suiteProvider;
     private final MetricNameCollisionChecker collisionChecker;
+    private final MetricSetFileRefGuard fileRefGuard;
     private final MetricSetMapper metricSetMapper;
     private final AuthorResolver authorResolver;
     private final RevalidationProperties revalidationProperties;
@@ -71,7 +74,11 @@ public class MetricSetCloneService {
     /**
      * Clones a set. Without {@code bindToSuiteId} the result is a new PUBLIC set (name derived as
      * {@code "<source> (clone)"} unless given). With it, the metrics are copied into that suite's private set
-     * (created when missing) and that set is returned; a name collision with the suite's other sets is a 409.
+     * (created when missing, which bumps the suite's {@code version}) and that set is returned; a name collision
+     * with the suite's other sets is a 409.
+     *
+     * @throws MetricSetRuleException {@code SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET} when a source metric
+     *     references files of a test suite other than the target (any suite, for a PUBLIC copy)
      */
     @Transactional("metaTransactionManager")
     public MetricSetResponseDto cloneSet(UUID sourceId, MetricSetCloneRequestDto dto, Jwt jwt) {
@@ -86,10 +93,12 @@ public class MetricSetCloneService {
 
     /**
      * Turns an attached PUBLIC set into the suite's own copy: its metrics go into the suite's private set
-     * (created when the suite has none) and the PUBLIC set is unattached; the PUBLIC set itself is untouched.
+     * (created when the suite has none) and the PUBLIC set is unattached; the PUBLIC set itself is untouched. The
+     * suite's {@code version} is bumped (its attachments changed).
      *
      * @throws InvalidOperationException the set is PRIVATE or not attached to the suite (HTTP 409)
-     * @throws MetricSetRuleException {@code METRIC_NAME_COLLISION}
+     * @throws MetricSetRuleException {@code METRIC_NAME_COLLISION}, or {@code SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET}
+     *     when a metric references another test suite's files
      */
     @Transactional("metaTransactionManager")
     public void detach(UUID suiteId, UUID setId, Jwt jwt) {
@@ -106,11 +115,13 @@ public class MetricSetCloneService {
 
         final Set<String> names = metricDefinitionRepository.findNamesByMetricSetIds(Set.of(setId));
         collisionChecker.assertNamesFreeInSuite(suiteId, names, Set.of(setId));
-        final MetricSet target = findOrCreatePrivateSet(suiteId, jwt);
+        fileRefGuard.assertSetCopyableInto(setId, suiteId);
+        final MetricSet target = metricSetService.findOrCreatePrivateSet(suiteId, jwt);
         copyMetrics(setId, target.getId(), null, null);
         metricSetRepository.detach(suiteId, setId);
-        metricSetRepository.bumpVersion(target.getId());
+        metricSetRepository.bumpVersion(target.getId(), null);
         suiteProvider.refreshScoreWarnings(suiteId);
+        suiteProvider.bumpVersion(suiteId, null);
     }
 
     /**
@@ -213,6 +224,7 @@ public class MetricSetCloneService {
     }
 
     private MetricSetResponseDto copyAsPublicSet(MetricSet source, MetricSetCloneRequestDto dto, Jwt jwt) {
+        fileRefGuard.assertSetShareable(source.getId());
         final String name = StringUtils.isNotBlank(dto.getName()) ? dto.getName() : deriveCloneName(source.getName());
         final String description = dto.getDescription() != null ? dto.getDescription() : source.getDescription();
         final MetricSet created;
@@ -239,18 +251,18 @@ public class MetricSetCloneService {
 
         final Set<String> names = metricDefinitionRepository.findNamesByMetricSetIds(Set.of(sourceId));
         collisionChecker.assertNamesFreeInSuite(suiteId, names, Set.of());
-        final MetricSet target = findOrCreatePrivateSet(suiteId, jwt);
+        fileRefGuard.assertSetCopyableInto(sourceId, suiteId);
+        final boolean hadPrivateSet =
+                metricSetRepository.findAttachedPrivateSet(suiteId).isPresent();
+        final MetricSet target = metricSetService.findOrCreatePrivateSet(suiteId, jwt);
         copyMetrics(sourceId, target.getId(), null, null);
-        metricSetRepository.bumpVersion(target.getId());
+        metricSetRepository.bumpVersion(target.getId(), null);
         suiteProvider.refreshScoreWarnings(suiteId);
+        if (!hadPrivateSet) {
+            suiteProvider.bumpVersion(suiteId, null);
+        }
         return metricSetMapper.toDto(
                 metricSetRepository.findById(target.getId()).orElseThrow(() -> notFound(target.getId())));
-    }
-
-    private MetricSet findOrCreatePrivateSet(UUID suiteId, Jwt jwt) {
-        return metricSetRepository
-                .findAttachedPrivateSet(suiteId)
-                .orElseGet(() -> metricSetService.createPrivateSetFor(suiteId, authorResolver.getCreatedBy(jwt)));
     }
 
     /**

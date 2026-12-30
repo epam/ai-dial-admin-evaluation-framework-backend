@@ -1,11 +1,8 @@
 package com.epam.aidial.evaluation.service.domain;
 
 import com.epam.aidial.evaluation.data.db.model.MetricSetDependent;
-import com.epam.aidial.evaluation.data.db.model.TestSuite;
 import com.epam.aidial.evaluation.data.db.repository.MetricSetRepository;
 import com.epam.aidial.evaluation.runner.config.logging.LogExecution;
-import com.epam.aidial.evaluation.runner.dto.ValidationWarningCode;
-import com.epam.aidial.evaluation.runner.dto.ValidationWarningDto;
 import com.epam.aidial.evaluation.service.domain.exception.MetricSetErrorCode;
 import com.epam.aidial.evaluation.service.domain.exception.MetricSetRuleException;
 import java.util.ArrayList;
@@ -44,7 +41,8 @@ public class MetricSetUsageChecker {
         final Set<String> referencedGone = new LinkedHashSet<>();
         final List<String> affectedSuites = new ArrayList<>();
         for (MetricSetDependent dependent : metricSetRepository.findDependents(metricSetId)) {
-            final Set<String> hits = referencedNames(suiteProvider.getSuite(dependent.getId()));
+            final Set<String> hits = new LinkedHashSet<>(
+                    scoreReferenceValidator.referencedMetricNames(suiteProvider.getSuite(dependent.getId())));
             hits.retainAll(goneNames);
             if (!hits.isEmpty()) {
                 referencedGone.addAll(hits);
@@ -58,19 +56,5 @@ public class MetricSetUsageChecker {
                             + " are referenced by the overall score of test suite(s): "
                             + String.join(", ", affectedSuites));
         }
-    }
-
-    /**
-     * Every metric name the suite's score settings reference. Validating against an empty name set makes every
-     * reference unresolved, and the unresolved-reference warning carries the referenced name.
-     */
-    Set<String> referencedNames(TestSuite suite) {
-        final Set<String> names = new LinkedHashSet<>();
-        for (ValidationWarningDto warning : scoreReferenceValidator.validate(suite, Set.of())) {
-            if (warning.getCode() == ValidationWarningCode.UNRESOLVED_REFERENCE && warning.getFieldName() != null) {
-                names.add(warning.getFieldName());
-            }
-        }
-        return names;
     }
 }

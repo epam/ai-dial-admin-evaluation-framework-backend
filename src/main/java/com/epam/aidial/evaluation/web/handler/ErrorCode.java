@@ -45,6 +45,11 @@ public enum ErrorCode {
     METRIC_SET_METRIC_IN_USE,
     /** Metric names would no longer be unique (ignoring case) across the metric sets attached to a suite. */
     METRIC_NAME_COLLISION,
+    /**
+     * A metric binding references a suite-scoped file ({@code @ef/suites/...}) of another suite where it would be
+     * shared (PUBLIC set) or copied into another suite.
+     */
+    SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET,
     /** POST /test-suites/{id}/runs on a suite with datasetId=null. */
     SUITE_HAS_NO_DATASET,
     /** PUT /datasets/{id} renamed a schema field on a PUBLIC dataset that is bound to at least one suite. */

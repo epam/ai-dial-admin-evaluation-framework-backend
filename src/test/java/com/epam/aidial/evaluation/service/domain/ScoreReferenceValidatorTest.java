@@ -156,4 +156,28 @@ class ScoreReferenceValidatorTest {
         assertThat(run("{\"type\":\"mean\"}", legacy)).isEmpty();
         assertThat(run(null, null)).isEmpty();
     }
+
+    @Test
+    @DisplayName("referencedMetricNames lists every metric:: and weighted_mean reference of both roots, in order")
+    void referencedNamesFromBothRoots() {
+        final String overall =
+                ROC_AUC_TEMPLATE.formatted(field("data::label"), field("metric::Classifier::probability"));
+        final TestSuite suite = TestSuite.builder()
+                .overallScore(overall)
+                .testCaseOverallScore(weighted("Faithfulness", null, "Classifier"))
+                .build();
+
+        assertThat(validator.referencedMetricNames(suite)).containsExactly("Classifier", "Faithfulness");
+    }
+
+    @Test
+    @DisplayName("referencedMetricNames ignores unsupported and unreadable score settings")
+    void referencedNamesIgnoreUnsupportedShapes() {
+        final TestSuite suite = TestSuite.builder()
+                .overallScore("{not json")
+                .testCaseOverallScore("{\"type\":\"mean\"}")
+                .build();
+
+        assertThat(validator.referencedMetricNames(suite)).isEmpty();
+    }
 }

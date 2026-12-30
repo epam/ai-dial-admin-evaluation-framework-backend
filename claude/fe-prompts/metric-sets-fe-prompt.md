@@ -17,8 +17,10 @@ POST /metric-sets/{metricSetId}/metric-definitions
 
 - Use the same body and form as the existing suite metric-definition create. `metricDeclarationVersionId` is required.
 - Related endpoints: GET (list, paginated) /metric-sets/{id}/metric-definitions, GET/PUT/DELETE /metric-sets/{id}/metric-definitions/{defId}.
-- 409 `METRIC_NAME_COLLISION` means another set attached to the same suite already has that metric name.
+- 409 `METRIC_NAME_COLLISION` means another set attached to one of the suites using this set already has that metric name. The message names the suites.
 - 409 `METRIC_SET_METRIC_IN_USE` means a suite's overall score references the metric, so it can't be renamed or deleted. Show the error message.
+- 409 `SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET` means a constant binding points to a test suite's file (`@ef/suites/...`), which a shared set can't use. Show the error message; a `public/...` file works.
+- Every create/update/delete returns the set's new version in the `ETag` header. Optionally send `If-Match: <version>` (from the set's ETag or the previous write's ETag); 409 `VERSION_CONFLICT` then means someone else changed the set, so refetch it.
 
 ## 3. Attach sets to a test suite
 
@@ -27,6 +29,7 @@ Body: { "metricSetIds": ["<uuid>", ...] }
 
 - This replaces the full list of attached PUBLIC sets, so send every set that should stay attached. Max 20.
 - Returns the updated suite (with ETag). The suite response now has `metricSetIds`.
+- A change bumps the suite's `version`, so use the returned ETag for the next suite PUT. Optionally send `If-Match: <suite version>`; 409 `VERSION_CONFLICT` means the suite changed meanwhile.
 - 409 `METRIC_NAME_COLLISION` means two of the selected sets share a metric name.
 - Add a multi-select "Metric sets" field to the suite edit page. Fill the options from GET /metric-sets.
 
@@ -40,8 +43,9 @@ a) Remove (unattach). Call the same PUT /test-suites/{suiteId}/metric-sets, send
 
 b) Detach as a copy. POST /test-suites/{suiteId}/metric-sets/{metricSetId}/detach (no body).
    - The suite gets its own private copy of the set's metrics, then the PUBLIC set is unattached from this suite. Other suites keep the shared set.
-   - Returns the updated suite (with the new `metricSetIds`).
+   - Returns the updated suite (with the new `metricSetIds` and a bumped `version`/ETag).
    - 409 `INVALID_OPERATION` means the set is not attached to this suite or is not PUBLIC.
+   - 409 `SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET` means a metric references another test suite's file.
    - 409 `METRIC_NAME_COLLISION` means a metric name clashes with the suite's other sets.
    - Add a "Detach as copy" action next to "Remove", with a confirm dialog: "The suite gets its own editable copy of these metrics. The shared set stays unchanged."
    - After either action, refetch the suite and its metric definitions.

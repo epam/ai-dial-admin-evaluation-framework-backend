@@ -2,6 +2,7 @@ package com.epam.aidial.evaluation.service.domain;
 
 import com.epam.aidial.evaluation.runner.config.logging.LogExecution;
 import com.epam.aidial.evaluation.runner.config.properties.DialFileStorageProperties;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -157,5 +158,40 @@ public class FileRefValidator {
             return false;
         }
         return ref.startsWith(fileStorageProperties.getBucketAlias() + "/" + DATASETS_SEGMENT + "/");
+    }
+
+    /** The prefix every suite-scoped file reference starts with, e.g. {@code @ef/suites/}. */
+    public String suiteRefPrefix() {
+        return fileStorageProperties.getBucketAlias() + "/" + SUITES_SEGMENT + "/";
+    }
+
+    /**
+     * Ids of the suites whose files are referenced anywhere in {@code text} (e.g. a serialized binding list): the
+     * id segment (letters, digits, {@code -}) right after each {@link #suiteRefPrefix()} occurrence that is followed
+     * by {@code /}, in order of first appearance.
+     */
+    public Set<String> findReferencedSuiteIds(String text) {
+        if (text == null || text.isEmpty()) {
+            return Set.of();
+        }
+        final String prefix = suiteRefPrefix();
+        final Set<String> suiteIds = new LinkedHashSet<>();
+        int from = text.indexOf(prefix);
+        while (from >= 0) {
+            final int idStart = from + prefix.length();
+            int idEnd = idStart;
+            while (idEnd < text.length() && isIdChar(text.charAt(idEnd))) {
+                idEnd++;
+            }
+            if (idEnd > idStart && idEnd < text.length() && text.charAt(idEnd) == '/') {
+                suiteIds.add(text.substring(idStart, idEnd));
+            }
+            from = text.indexOf(prefix, idStart);
+        }
+        return suiteIds;
+    }
+
+    private static boolean isIdChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '-';
     }
 }

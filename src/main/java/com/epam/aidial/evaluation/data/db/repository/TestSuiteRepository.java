@@ -40,6 +40,24 @@ public interface TestSuiteRepository {
     void updateValidation(UUID id, boolean isValid, String validationWarningsJson, long updatedAt);
 
     /**
+     * Takes a {@code SELECT ... FOR UPDATE} row lock on the suite for the rest of the caller's transaction.
+     *
+     * @return {@code false} when the suite does not exist
+     */
+    boolean lockById(UUID id);
+
+    /**
+     * Bumps {@code version} and {@code updated_at_ms} without touching any other column, for changes that are part of
+     * the suite's representation but stored elsewhere (its attached Metric Sets). With {@code expectedVersion} the
+     * write is guarded by it (optimistic lock); without it the bump is unconditional.
+     *
+     * @return the new version
+     * @throws com.epam.aidial.evaluation.data.db.exception.OptimisticLockException when {@code expectedVersion} does
+     *     not match, or the suite no longer exists
+     */
+    long bumpVersion(UUID id, Long expectedVersion, long updatedAt);
+
+    /**
      * Returns every {@link TestSuite} whose {@code dataset_id} equals the supplied id.
      * Used by {@code RevalidationService} Phase 2 for the dataset → suites fan-out.
      */

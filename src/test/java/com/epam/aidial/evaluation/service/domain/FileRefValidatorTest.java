@@ -213,4 +213,30 @@ class FileRefValidatorTest {
             assertThat(errors).isEmpty();
         }
     }
+
+    @Nested
+    @DisplayName("findReferencedSuiteIds — suite-scoped refs inside arbitrary text")
+    class FindReferencedSuiteIds {
+
+        @Test
+        @DisplayName("Returns each referenced suite id once, in order of appearance, from serialized bindings")
+        void returnsDistinctSuiteIdsInOrder() {
+            final String json = "[{\"value\":\"" + BUCKET_ALIAS + "/suites/s-2/a.pdf\"},"
+                    + "{\"value\":\"" + BUCKET_ALIAS + "/suites/s-1/b.pdf\"},"
+                    + "{\"value\":\"" + BUCKET_ALIAS + "/suites/s-2/c.pdf\"}]";
+
+            assertThat(validator.findReferencedSuiteIds(json)).containsExactly("s-2", "s-1");
+        }
+
+        @Test
+        @DisplayName("Ignores dataset and public refs, a prefix without an id segment, and null or empty text")
+        void ignoresOtherScopesAndIncompleteRefs() {
+            final String json =
+                    "[\"" + BUCKET_ALIAS + "/datasets/d-1/a.pdf\",\"public/x.pdf\",\"" + BUCKET_ALIAS + "/suites/\"]";
+
+            assertThat(validator.findReferencedSuiteIds(json)).isEmpty();
+            assertThat(validator.findReferencedSuiteIds(null)).isEmpty();
+            assertThat(validator.findReferencedSuiteIds("")).isEmpty();
+        }
+    }
 }

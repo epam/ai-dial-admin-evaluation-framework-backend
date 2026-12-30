@@ -250,14 +250,17 @@ public class TestSuiteService {
     }
 
     /**
-     * Replaces the PUBLIC Metric Sets attached to the suite (idempotent); the suite's PRIVATE set is untouched.
-     * See {@link MetricSetService#replaceAttachedPublicSets} for the rules, locks and errors.
+     * Replaces the PUBLIC Metric Sets attached to the suite (idempotent); the suite's PRIVATE set is untouched. A
+     * change bumps the suite's {@code version}; {@code expectedVersion} (the client's optional {@code If-Match})
+     * guards it. See {@link MetricSetService#replaceAttachedPublicSets} for the rules and errors.
      */
     @Transactional("metaTransactionManager")
-    public TestSuiteResponseDto replaceMetricSets(UUID id, TestSuiteMetricSetsRequestDto request) {
+    public TestSuiteResponseDto replaceMetricSets(
+            UUID id, TestSuiteMetricSetsRequestDto request, Long expectedVersion) {
         log.info("Replacing attached PUBLIC metric sets of TestSuite {}", id);
-        final List<UUID> attached = metricSetService.replaceAttachedPublicSets(id, request.getMetricSetIds());
-        // Re-read: the replace refreshed the suite's score-reference warnings.
+        final List<UUID> attached =
+                metricSetService.replaceAttachedPublicSets(id, request.getMetricSetIds(), expectedVersion);
+        // Re-read: the replace refreshed the suite's score-reference warnings and may have bumped its version.
         final TestSuite suite = testSuiteRepository
                 .findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("TestSuite not found with id: " + id));
@@ -265,7 +268,8 @@ public class TestSuiteService {
     }
 
     /**
-     * Turns an attached PUBLIC Metric Set into the suite's own copy (see {@link MetricSetCloneService#detach}).
+     * Turns an attached PUBLIC Metric Set into the suite's own copy (see {@link MetricSetCloneService#detach}); bumps
+     * the suite's {@code version}.
      */
     @Transactional("metaTransactionManager")
     public TestSuiteResponseDto detachMetricSet(UUID id, UUID metricSetId, Jwt jwt) {

@@ -397,7 +397,8 @@ public class DefaultExceptionHandler {
             case PRIVATE_METRIC_SET_ALREADY_ATTACHED,
                     SUITE_ALREADY_HAS_PRIVATE_METRIC_SET,
                     METRIC_SET_METRIC_IN_USE,
-                    METRIC_NAME_COLLISION -> HttpStatus.CONFLICT;
+                    METRIC_NAME_COLLISION,
+                    SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET -> HttpStatus.CONFLICT;
         };
     }
 
@@ -410,6 +411,7 @@ public class DefaultExceptionHandler {
             case SUITE_ALREADY_HAS_PRIVATE_METRIC_SET -> ErrorCode.SUITE_ALREADY_HAS_PRIVATE_METRIC_SET;
             case METRIC_SET_METRIC_IN_USE -> ErrorCode.METRIC_SET_METRIC_IN_USE;
             case METRIC_NAME_COLLISION -> ErrorCode.METRIC_NAME_COLLISION;
+            case SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET -> ErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET;
         };
     }
 

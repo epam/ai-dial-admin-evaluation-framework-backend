@@ -488,7 +488,6 @@ public class MetaTestDataHelper {
             String condition) {
         TestSuiteMetricDefinition tsmd = TestSuiteMetricDefinition.builder()
                 .metricSetId(findOrCreatePrivateMetricSet(testSuiteId).getId())
-                .testSuiteId(testSuiteId)
                 .metricDeclarationId(metricDeclarationId)
                 .metricDeclarationVersionId(metricDeclarationVersionId)
                 .name(name)

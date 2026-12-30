@@ -16,6 +16,7 @@ import com.epam.aidial.evaluation.runner.dto.overallscore.WeightedMean;
 import com.epam.aidial.evaluation.runner.dto.overallscore.WeightedMetric;
 import com.epam.aidial.evaluation.service.domain.mapper.JsonbMapper;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -47,70 +48,98 @@ public class ScoreReferenceValidator {
     private final ObjectMapper objectMapper;
 
     public List<ValidationWarningDto> validate(TestSuite suite, Set<String> metricNames) {
+        final ScoreReferences references = collectReferences(suite);
         final List<ValidationWarningDto> warnings = new ArrayList<>();
-        validateOverallScore(suite.getOverallScore(), metricNames, warnings);
-        validateTestCaseOverallScore(suite.getTestCaseOverallScore(), metricNames, warnings);
+        if (references.unsupportedFunction()) {
+            warnings.add(unsupported());
+        }
+        for (MetricReference reference : references.metrics()) {
+            if (!metricNames.contains(reference.metricName())) {
+                warnings.add(unresolved(reference.metricName(), reference.path()));
+            }
+        }
         return warnings;
     }
 
-    private void validateOverallScore(String json, Set<String> metricNames, List<ValidationWarningDto> warnings) {
+    /**
+     * Every metric definition name the suite's {@code overallScore} / {@code testCaseOverallScore} references
+     * (exact, case-sensitive), in declaration order.
+     */
+    public Set<String> referencedMetricNames(TestSuite suite) {
+        final Set<String> names = new LinkedHashSet<>();
+        collectReferences(suite).metrics().forEach(reference -> names.add(reference.metricName()));
+        return names;
+    }
+
+    /** A metric name referenced by a score setting and the JSON path of the reference. */
+    private record MetricReference(String metricName, String path) {}
+
+    /** The metric references of both score settings, and whether {@code overallScore} has an unsupported shape. */
+    private record ScoreReferences(List<MetricReference> metrics, boolean unsupportedFunction) {}
+
+    private ScoreReferences collectReferences(TestSuite suite) {
+        final List<MetricReference> references = new ArrayList<>();
+        final boolean unsupported = collectOverallScore(suite.getOverallScore(), references);
+        collectTestCaseOverallScore(suite.getTestCaseOverallScore(), references);
+        return new ScoreReferences(references, unsupported);
+    }
+
+    /** Adds the references of {@code overallScore}; returns {@code true} when its shape is unsupported. */
+    private boolean collectOverallScore(String json, List<MetricReference> references) {
         final OverallScoreDefinition definition;
         try {
             definition = jsonbMapper.mapOverallScore(json);
         } catch (IllegalArgumentException e) {
             log.warn("Unreadable overallScore, reporting as unsupported: {}", e.getMessage(), e);
-            warnings.add(unsupported());
-            return;
+            return true;
         }
-        switch (definition) {
-            case WeightedMean weightedMean -> checkWeights(weightedMean, OVERALL_SCORE_ROOT, metricNames, warnings);
-            case CustomFunction customFunction -> checkCustomFunction(customFunction, metricNames, warnings);
-            case null, default -> {}
-        }
+        return switch (definition) {
+            case WeightedMean weightedMean -> {
+                collectWeights(weightedMean, OVERALL_SCORE_ROOT, references);
+                yield false;
+            }
+            case CustomFunction customFunction -> !collectCustomFunction(customFunction, references);
+            case null, default -> false;
+        };
     }
 
-    private void validateTestCaseOverallScore(
-            String json, Set<String> metricNames, List<ValidationWarningDto> warnings) {
+    private void collectTestCaseOverallScore(String json, List<MetricReference> references) {
         try {
             if (jsonbMapper.mapTestCaseOverallScore(json) instanceof WeightedMean weightedMean) {
-                checkWeights(weightedMean, TEST_CASE_OVERALL_SCORE_ROOT, metricNames, warnings);
+                collectWeights(weightedMean, TEST_CASE_OVERALL_SCORE_ROOT, references);
             }
         } catch (IllegalArgumentException e) {
             log.warn("Unreadable testCaseOverallScore, ignoring: {}", e.getMessage(), e);
         }
     }
 
-    private void checkWeights(
-            WeightedMean weightedMean, String root, Set<String> metricNames, List<ValidationWarningDto> warnings) {
+    private static void collectWeights(WeightedMean weightedMean, String root, List<MetricReference> references) {
         final List<WeightedMetric> weights = weightedMean.weights();
         if (weights == null) {
             return;
         }
         for (int i = 0; i < weights.size(); i++) {
             final WeightedMetric weight = weights.get(i);
-            if (weight != null && weight.metricName() != null && !metricNames.contains(weight.metricName())) {
-                warnings.add(unresolved(weight.metricName(), root + ".weights[" + i + "].metricName"));
+            if (weight != null && weight.metricName() != null) {
+                references.add(new MetricReference(weight.metricName(), root + ".weights[" + i + "].metricName"));
             }
         }
     }
 
-    private void checkCustomFunction(
-            CustomFunction customFunction, Set<String> metricNames, List<ValidationWarningDto> warnings) {
+    /** Adds the metric references of a supported {@code roc_auc}; returns {@code false} for an unsupported shape. */
+    private boolean collectCustomFunction(CustomFunction customFunction, List<MetricReference> references) {
         final FnExpr rocAuc = parseSupportedRocAuc(customFunction);
         if (rocAuc == null) {
-            warnings.add(unsupported());
-            return;
+            return false;
         }
         for (int i = 0; i < rocAuc.args().size(); i++) {
             if (rocAuc.args().get(i) instanceof FieldExpr(String name)
                     && name != null
                     && name.startsWith(EvalSummaryExportColumnConstants.METRIC_COLUMN_PREFIX)) {
-                final String tsmdName = tsmdName(name);
-                if (!metricNames.contains(tsmdName)) {
-                    warnings.add(unresolved(tsmdName, ARG_PATH_FORMAT.formatted(i)));
-                }
+                references.add(new MetricReference(tsmdName(name), ARG_PATH_FORMAT.formatted(i)));
             }
         }
+        return true;
     }
 
     /** The {@code roc_auc(a, b)} call when the expression has exactly the supported shape, else {@code null}. */

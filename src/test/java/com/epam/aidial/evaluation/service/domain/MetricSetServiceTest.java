@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -11,10 +12,12 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.epam.aidial.evaluation.constants.ValidationConstants;
 import com.epam.aidial.evaluation.data.db.exception.OptimisticLockException;
 import com.epam.aidial.evaluation.data.db.model.MetricSet;
 import com.epam.aidial.evaluation.data.db.model.MetricSetDependent;
 import com.epam.aidial.evaluation.data.db.model.MetricSetVisibility;
+import com.epam.aidial.evaluation.data.db.model.TestSuite;
 import com.epam.aidial.evaluation.data.db.repository.MetricSetRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteMetricDefinitionRepository;
 import com.epam.aidial.evaluation.data.db.transaction.timestamp.TransactionTimestampContext;
@@ -32,9 +35,11 @@ import com.epam.aidial.evaluation.service.domain.filter.FilterParser;
 import com.epam.aidial.evaluation.service.domain.mapper.MetricSetMapper;
 import com.epam.aidial.evaluation.service.domain.sort.SortParser;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -60,10 +65,10 @@ class MetricSetServiceTest {
     private TestSuiteMetricDefinitionRepository metricDefinitionRepository;
 
     @Mock
-    private MetricSetDependents dependents;
+    private MetricNameCollisionChecker collisionChecker;
 
     @Mock
-    private MetricNameCollisionChecker collisionChecker;
+    private MetricSetFileRefGuard fileRefGuard;
 
     @Mock
     private AuthorResolver authorResolver;
@@ -85,8 +90,8 @@ class MetricSetServiceTest {
                 metricSetRepository,
                 metricDefinitionRepository,
                 suiteProvider,
-                dependents,
                 collisionChecker,
+                fileRefGuard,
                 new MetricSetMapper(),
                 authorResolver,
                 sortParser,
@@ -127,6 +132,7 @@ class MetricSetServiceTest {
 
         verify(suiteProvider).getSuite(SUITE_ID);
         verify(metricSetRepository).attach(SUITE_ID, SET_ID);
+        verify(suiteProvider).bumpVersion(SUITE_ID, null);
     }
 
     @Test
@@ -215,7 +221,7 @@ class MetricSetServiceTest {
     }
 
     @Test
-    @DisplayName("Deleting a PRIVATE set detaches it, deletes it, then refreshes the suite's score warnings")
+    @DisplayName("Deleting a PRIVATE set detaches it, deletes it, then refreshes the suite and bumps its version")
     void deletePrivate_detachesDeletesAndRefreshes() {
         MetricSetDependent owner =
                 MetricSetDependent.builder().id(SUITE_ID).name("Owner").build();
@@ -228,6 +234,7 @@ class MetricSetServiceTest {
         order.verify(metricSetRepository).detach(SUITE_ID, SET_ID);
         order.verify(metricSetRepository).deleteById(SET_ID);
         order.verify(suiteProvider).refreshScoreWarnings(SUITE_ID);
+        order.verify(suiteProvider).bumpVersion(SUITE_ID, null);
     }
 
     @Test
@@ -285,11 +292,50 @@ class MetricSetServiceTest {
                 .isInstanceOf(VersionConflictException.class);
     }
 
+    @Test
+    @DisplayName("A PRIVATE set whose metrics reference suite files cannot be published")
+    void publish_suiteFileReference_refused() {
+        when(metricSetRepository.findById(SET_ID)).thenReturn(Optional.of(set(SET_ID, MetricSetVisibility.PRIVATE)));
+        doThrow(new MetricSetRuleException(MetricSetErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET, "file"))
+                .when(fileRefGuard)
+                .assertSetShareable(SET_ID);
+
+        assertThatThrownBy(() -> service.publish(SET_ID, new MetricSetPublishRequestDto()))
+                .isInstanceOfSatisfying(
+                        MetricSetRuleException.class,
+                        ex -> assertThat(ex.getErrorCode())
+                                .isEqualTo(MetricSetErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET));
+
+        verify(metricSetRepository, never())
+                .updateVisibilityAndMetadata(any(), any(), any(), any(), anyLong(), anyLong());
+    }
+
+    @Test
+    @DisplayName("Publishing is refused when the owning suite already has the maximum of PUBLIC sets")
+    void publish_ownerAtPublicCap_refused() {
+        when(metricSetRepository.findById(SET_ID)).thenReturn(Optional.of(set(SET_ID, MetricSetVisibility.PRIVATE)));
+        when(metricSetRepository.findDependents(SET_ID)).thenReturn(List.of(dependent("Owner")));
+        final List<MetricSet> attached =
+                new ArrayList<>(IntStream.range(0, ValidationConstants.MAX_ATTACHED_PUBLIC_METRIC_SETS)
+                        .mapToObj(i -> set(UUID.randomUUID(), MetricSetVisibility.PUBLIC))
+                        .toList());
+        attached.add(set(SET_ID, MetricSetVisibility.PRIVATE));
+        when(metricSetRepository.findAttachedSets(SUITE_ID)).thenReturn(attached);
+
+        assertThatThrownBy(() -> service.publish(SET_ID, new MetricSetPublishRequestDto()))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Owner");
+
+        verify(metricSetRepository, never())
+                .updateVisibilityAndMetadata(any(), any(), any(), any(), anyLong(), anyLong());
+    }
+
     // ---------------------------------------------------------------- replaceAttachedPublicSets
 
     @Test
     @DisplayName("Replacing PUBLIC sets attaches the new ones, detaches the omitted one and keeps the PRIVATE set")
     void replace_attachesNewDetachesOmittedKeepsPrivate() {
+        stubSuite(3L);
         final UUID keep = UUID.randomUUID();
         final UUID drop = UUID.randomUUID();
         final UUID add = UUID.randomUUID();
@@ -302,7 +348,7 @@ class MetricSetServiceTest {
         when(metricSetRepository.findAllByIds(any()))
                 .thenReturn(List.of(set(keep, MetricSetVisibility.PUBLIC), set(add, MetricSetVisibility.PUBLIC)));
 
-        List<UUID> result = service.replaceAttachedPublicSets(SUITE_ID, List.of(keep, add));
+        List<UUID> result = service.replaceAttachedPublicSets(SUITE_ID, List.of(keep, add), null);
 
         verify(metricSetRepository).detach(SUITE_ID, drop);
         verify(metricSetRepository).attach(SUITE_ID, add);
@@ -311,23 +357,25 @@ class MetricSetServiceTest {
         verify(collisionChecker)
                 .assertNoCollisionAcross(
                         eq(SUITE_ID),
-                        org.mockito.ArgumentMatchers.argThat(ids ->
+                        argThat(ids ->
                                 ids.size() == 3 && ids.contains(keep) && ids.contains(add) && ids.contains(owned)));
         verify(suiteProvider).refreshScoreWarnings(SUITE_ID);
+        verify(suiteProvider).bumpVersion(SUITE_ID, null);
         assertThat(result).containsExactlyInAnyOrder(keep, add, owned);
     }
 
     @Test
     @DisplayName("A name collision across the resulting sets changes nothing")
     void replace_collision_changesNothing() {
+        stubSuite(3L);
         final UUID add = UUID.randomUUID();
         when(metricSetRepository.findAttachedSets(SUITE_ID)).thenReturn(List.of());
         when(metricSetRepository.findAllByIds(any())).thenReturn(List.of(set(add, MetricSetVisibility.PUBLIC)));
-        org.mockito.Mockito.doThrow(new MetricSetRuleException(MetricSetErrorCode.METRIC_NAME_COLLISION, "clash"))
+        doThrow(new MetricSetRuleException(MetricSetErrorCode.METRIC_NAME_COLLISION, "clash"))
                 .when(collisionChecker)
                 .assertNoCollisionAcross(any(), any());
 
-        assertThatThrownBy(() -> service.replaceAttachedPublicSets(SUITE_ID, List.of(add)))
+        assertThatThrownBy(() -> service.replaceAttachedPublicSets(SUITE_ID, List.of(add), null))
                 .isInstanceOf(MetricSetRuleException.class);
 
         verify(metricSetRepository, never()).attach(any(), any());
@@ -337,27 +385,71 @@ class MetricSetServiceTest {
     @Test
     @DisplayName("Naming the suite's own PRIVATE set in the list is a no-op")
     void replace_ownPrivateSet_isNoop() {
+        stubSuite(3L);
         final UUID owned = UUID.randomUUID();
         when(metricSetRepository.findAttachedSets(SUITE_ID))
                 .thenReturn(List.of(set(owned, MetricSetVisibility.PRIVATE)));
         when(metricSetRepository.findAllByIds(any())).thenReturn(List.of(set(owned, MetricSetVisibility.PRIVATE)));
 
-        List<UUID> result = service.replaceAttachedPublicSets(SUITE_ID, List.of(owned));
+        List<UUID> result = service.replaceAttachedPublicSets(SUITE_ID, List.of(owned), null);
 
         verify(metricSetRepository, never()).attach(any(), any());
         verify(metricSetRepository, never()).detach(any(), any());
+        verify(suiteProvider, never()).bumpVersion(any(), any());
         assertThat(result).containsExactly(owned);
+    }
+
+    @Test
+    @DisplayName("A PRIVATE set that belongs to no suite is not attachable")
+    void replace_unownedPrivateSet_rejected() {
+        stubSuite(3L);
+        final UUID orphan = UUID.randomUUID();
+        when(metricSetRepository.findAttachedSets(SUITE_ID)).thenReturn(List.of());
+        when(metricSetRepository.findAllByIds(any())).thenReturn(List.of(set(orphan, MetricSetVisibility.PRIVATE)));
+        when(metricSetRepository.countDependents(orphan)).thenReturn(0L);
+
+        assertThatThrownBy(() -> service.replaceAttachedPublicSets(SUITE_ID, List.of(orphan), null))
+                .isInstanceOf(ValidationException.class);
+
+        verify(metricSetRepository, never()).attach(any(), any());
+    }
+
+    @Test
+    @DisplayName("A stale If-Match is a version conflict and nothing is attached or detached")
+    void replace_staleIfMatch_conflict() {
+        stubSuite(3L);
+
+        assertThatThrownBy(() -> service.replaceAttachedPublicSets(SUITE_ID, List.of(UUID.randomUUID()), 2L))
+                .isInstanceOf(VersionConflictException.class);
+
+        verify(metricSetRepository, never()).attach(any(), any());
+        verify(metricSetRepository, never()).detach(any(), any());
+    }
+
+    @Test
+    @DisplayName("A matching If-Match guards the suite version bump")
+    void replace_matchingIfMatch_guardsBump() {
+        stubSuite(3L);
+        final UUID add = UUID.randomUUID();
+        when(metricSetRepository.findAttachedSets(SUITE_ID)).thenReturn(List.of());
+        when(metricSetRepository.findAllByIds(any())).thenReturn(List.of(set(add, MetricSetVisibility.PUBLIC)));
+
+        service.replaceAttachedPublicSets(SUITE_ID, List.of(add), 3L);
+
+        verify(metricSetRepository).attach(SUITE_ID, add);
+        verify(suiteProvider).bumpVersion(SUITE_ID, 3L);
     }
 
     @Test
     @DisplayName("A PRIVATE set attached to another suite is PRIVATE_METRIC_SET_ALREADY_ATTACHED")
     void replace_privateSetOfAnotherSuite_rejected() {
+        stubSuite(3L);
         final UUID foreign = UUID.randomUUID();
         when(metricSetRepository.findAttachedSets(SUITE_ID)).thenReturn(List.of());
         when(metricSetRepository.findAllByIds(any())).thenReturn(List.of(set(foreign, MetricSetVisibility.PRIVATE)));
         when(metricSetRepository.countDependents(foreign)).thenReturn(1L);
 
-        assertThatThrownBy(() -> service.replaceAttachedPublicSets(SUITE_ID, List.of(foreign)))
+        assertThatThrownBy(() -> service.replaceAttachedPublicSets(SUITE_ID, List.of(foreign), null))
                 .isInstanceOfSatisfying(
                         MetricSetRuleException.class,
                         ex -> assertThat(ex.getErrorCode())
@@ -369,9 +461,10 @@ class MetricSetServiceTest {
     @Test
     @DisplayName("An unknown set id is a 404 and nothing is attached")
     void replace_unknownSet_notFound() {
+        stubSuite(3L);
         when(metricSetRepository.findAllByIds(any())).thenReturn(List.of());
 
-        assertThatThrownBy(() -> service.replaceAttachedPublicSets(SUITE_ID, List.of(UUID.randomUUID())))
+        assertThatThrownBy(() -> service.replaceAttachedPublicSets(SUITE_ID, List.of(UUID.randomUUID()), null))
                 .isInstanceOf(EntityNotFoundException.class);
 
         verify(metricSetRepository, never()).attach(any(), any());
@@ -381,19 +474,19 @@ class MetricSetServiceTest {
     @DisplayName("Duplicate ids and more than 20 PUBLIC sets are validation errors")
     void replace_duplicatesAndCap_rejected() {
         final UUID duplicated = UUID.randomUUID();
-        assertThatThrownBy(() -> service.replaceAttachedPublicSets(SUITE_ID, List.of(duplicated, duplicated)))
+        assertThatThrownBy(() -> service.replaceAttachedPublicSets(SUITE_ID, List.of(duplicated, duplicated), null))
                 .isInstanceOf(ValidationException.class);
 
-        final List<UUID> tooMany = java.util.stream.IntStream.range(0, 21)
-                .mapToObj(i -> UUID.randomUUID())
-                .toList();
+        final List<UUID> tooMany =
+                IntStream.range(0, 21).mapToObj(i -> UUID.randomUUID()).toList();
+        stubSuite(3L);
         when(metricSetRepository.findAttachedSets(SUITE_ID)).thenReturn(List.of());
         when(metricSetRepository.findAllByIds(any()))
                 .thenReturn(tooMany.stream()
                         .map(id -> set(id, MetricSetVisibility.PUBLIC))
                         .toList());
 
-        assertThatThrownBy(() -> service.replaceAttachedPublicSets(SUITE_ID, tooMany))
+        assertThatThrownBy(() -> service.replaceAttachedPublicSets(SUITE_ID, tooMany, null))
                 .isInstanceOf(ValidationException.class);
         verify(metricSetRepository, never()).attach(any(), any());
     }
@@ -401,6 +494,7 @@ class MetricSetServiceTest {
     @Test
     @DisplayName("An empty list detaches every PUBLIC set but keeps the PRIVATE one")
     void replace_emptyList_detachesAllPublic() {
+        stubSuite(3L);
         final UUID pub = UUID.randomUUID();
         final UUID owned = UUID.randomUUID();
         when(metricSetRepository.findAttachedSets(SUITE_ID))
@@ -408,7 +502,7 @@ class MetricSetServiceTest {
         when(metricSetRepository.findAllByIds(any()))
                 .thenReturn(List.of(set(pub, MetricSetVisibility.PUBLIC), set(owned, MetricSetVisibility.PRIVATE)));
 
-        List<UUID> result = service.replaceAttachedPublicSets(SUITE_ID, List.of());
+        List<UUID> result = service.replaceAttachedPublicSets(SUITE_ID, List.of(), null);
 
         verify(metricSetRepository).detach(SUITE_ID, pub);
         verify(metricSetRepository, never()).detach(SUITE_ID, owned);
@@ -429,7 +523,26 @@ class MetricSetServiceTest {
         assertThat(created.getVisibility()).isEqualTo(MetricSetVisibility.PRIVATE);
         assertThat(created.getName()).isEqualTo("METRIC_SET_" + created.getId());
         assertThat(created.getCreatedBy()).isEqualTo("author");
-        verify(metricSetRepository).attach(SUITE_ID, created.getId());
+        var order = inOrder(suiteProvider, metricSetRepository);
+        order.verify(suiteProvider).lockSuite(SUITE_ID);
+        order.verify(metricSetRepository).attach(SUITE_ID, created.getId());
+        // Implicit (legacy-endpoint) creation keeps the suite ETag valid.
+        verify(suiteProvider, never()).bumpVersion(any(), any());
+    }
+
+    @Test
+    @DisplayName("When a concurrent first add created the private set while this one waited for the lock, it is reused")
+    void findOrCreatePrivateSet_concurrentWinner_reused() {
+        MetricSet winner = set(SET_ID, MetricSetVisibility.PRIVATE);
+        when(metricSetRepository.findAttachedPrivateSet(SUITE_ID))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(winner));
+
+        assertThat(service.findOrCreatePrivateSet(SUITE_ID, null)).isSameAs(winner);
+
+        verify(suiteProvider).lockSuite(SUITE_ID);
+        verify(metricSetRepository, never()).create(any());
+        verify(metricSetRepository, never()).attach(any(), any());
     }
 
     @Test
@@ -440,6 +553,7 @@ class MetricSetServiceTest {
 
         assertThat(service.findOrCreatePrivateSet(SUITE_ID, null)).isSameAs(existing);
 
+        verify(suiteProvider, never()).lockSuite(any());
         verify(metricSetRepository, never()).create(any());
         verify(metricSetRepository, never()).attach(any(), any());
     }
@@ -458,7 +572,7 @@ class MetricSetServiceTest {
     }
 
     @Test
-    @DisplayName("An emptied PRIVATE set is deleted and its suite's score warnings are refreshed")
+    @DisplayName("An emptied PRIVATE set is deleted without another suite refresh or version bump")
     void deletePrivateSetIfEmpty_deletesEmptyPrivateSet() {
         when(metricSetRepository.findById(SET_ID)).thenReturn(Optional.of(set(SET_ID, MetricSetVisibility.PRIVATE)));
         when(metricDefinitionRepository.countByMetricSetId(SET_ID)).thenReturn(0L);
@@ -468,7 +582,8 @@ class MetricSetServiceTest {
 
         verify(metricSetRepository).detach(SUITE_ID, SET_ID);
         verify(metricSetRepository).deleteById(SET_ID);
-        verify(suiteProvider).refreshScoreWarnings(SUITE_ID);
+        verify(suiteProvider, never()).refreshScoreWarnings(any());
+        verify(suiteProvider, never()).bumpVersion(any(), any());
     }
 
     @Test
@@ -509,15 +624,23 @@ class MetricSetServiceTest {
     }
 
     @Test
-    @DisplayName("Updating a set refreshes the score warnings of its dependent suites")
-    void update_refreshesDependents() {
+    @DisplayName("Updating a set's name or description does not touch its dependent suites")
+    void update_doesNotTouchDependents() {
         MetricSet existing = set(SET_ID, MetricSetVisibility.PUBLIC);
         when(metricSetRepository.findById(SET_ID)).thenReturn(Optional.of(existing));
         when(metricSetRepository.update(existing)).thenReturn(existing);
 
         service.update(SET_ID, request(MetricSetVisibility.PUBLIC, null), 0L);
 
-        verify(dependents).refreshScoreWarnings(SET_ID);
+        verify(suiteProvider, never()).refreshScoreWarnings(any());
+        verify(metricSetRepository, never()).findDependents(any());
+    }
+
+    private void stubSuite(long version) {
+        final TestSuite suite = new TestSuite();
+        suite.setId(SUITE_ID);
+        suite.setVersion(version);
+        when(suiteProvider.getSuite(SUITE_ID)).thenReturn(suite);
     }
 
     private static MetricSetRequestDto request(MetricSetVisibility visibility, UUID suiteId) {

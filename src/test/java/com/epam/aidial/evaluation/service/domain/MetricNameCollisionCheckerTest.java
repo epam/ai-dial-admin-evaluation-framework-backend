@@ -9,7 +9,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.epam.aidial.evaluation.data.db.model.MetricSet;
-import com.epam.aidial.evaluation.data.db.model.MetricSetDependent;
 import com.epam.aidial.evaluation.data.db.repository.MetricSetRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteMetricDefinitionRepository;
 import com.epam.aidial.evaluation.service.domain.exception.MetricSetErrorCode;
@@ -68,27 +67,27 @@ class MetricNameCollisionCheckerTest {
     @Test
     @DisplayName("A write whose name exists in a sibling set of a dependent suite names that suite")
     void write_nameInSiblingSet_collidesNamingSuite() {
-        when(metricSetRepository.findDependents(SET_A))
-                .thenReturn(List.of(MetricSetDependent.builder()
-                        .id(SUITE_1)
-                        .name("Suite One")
-                        .build()));
-        when(metricSetRepository.findAttachedSets(SUITE_1)).thenReturn(List.of(set(SET_A), set(SET_B)));
-        when(metricDefinitionRepository.findNamesByMetricSetIds(Set.of(SET_B))).thenReturn(Set.of("Latency"));
+        when(metricSetRepository.findSuiteNamesWithMetricNameInOtherSets(SET_A, "LATENCY"))
+                .thenReturn(List.of("Suite One", "Suite Two"));
 
         assertThatThrownBy(() -> checker.assertNameFreeForWrite(SET_A, "LATENCY"))
                 .isInstanceOfSatisfying(MetricSetRuleException.class, ex -> {
                     assertThat(ex.getErrorCode()).isEqualTo(MetricSetErrorCode.METRIC_NAME_COLLISION);
-                    assertThat(ex.getMessage()).contains("LATENCY").contains("Suite One");
+                    assertThat(ex.getMessage()).contains("LATENCY").contains("Suite One, Suite Two");
                 });
     }
 
     @Test
-    @DisplayName("A write into a set attached to no suite never collides")
-    void write_noDependents_passes() {
-        when(metricSetRepository.findDependents(SET_A)).thenReturn(List.of());
+    @DisplayName(
+            "A write whose name is free in every dependent suite passes with one query, whatever the set's visibility")
+    void write_nameFree_passesWithOneQuery() {
+        when(metricSetRepository.findSuiteNamesWithMetricNameInOtherSets(SET_A, "Anything"))
+                .thenReturn(List.of());
 
         assertThatCode(() -> checker.assertNameFreeForWrite(SET_A, "Anything")).doesNotThrowAnyException();
+
+        verify(metricSetRepository, never()).findDependents(any());
+        verify(metricSetRepository, never()).findAttachedSets(any());
     }
 
     @Test

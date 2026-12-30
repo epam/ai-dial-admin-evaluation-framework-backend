@@ -24,7 +24,16 @@ public class TestSuiteMetricDefinitionMapper {
     private final JsonbMapper jsonbMapper;
     private final ValidationWarningsSerializer validationWarningsSerializer;
 
+    /** Set-scoped view: no suite context, so {@code testSuiteId} is {@code null}. */
     public TestSuiteMetricDefinitionResponseDto toDto(TestSuiteMetricDefinition entity) {
+        return toDto(entity, null);
+    }
+
+    /**
+     * Suite-scoped view: {@code testSuiteId} is the suite the metric was read through (a metric belongs to a set
+     * and may be shared by several suites).
+     */
+    public TestSuiteMetricDefinitionResponseDto toDto(TestSuiteMetricDefinition entity, UUID testSuiteId) {
         if (entity == null) {
             return null;
         }
@@ -35,7 +44,7 @@ public class TestSuiteMetricDefinitionMapper {
 
         return TestSuiteMetricDefinitionResponseDto.builder()
                 .id(entity.getId())
-                .testSuiteId(entity.getTestSuiteId())
+                .testSuiteId(testSuiteId)
                 .metricSetId(entity.getMetricSetId())
                 .metricDeclarationId(entity.getMetricDeclarationId())
                 .metricDeclarationVersionId(entity.getMetricDeclarationVersionId())
@@ -52,12 +61,13 @@ public class TestSuiteMetricDefinitionMapper {
                 .build();
     }
 
-    public TestSuiteMetricDefinition toEntity(TestSuiteMetricDefinitionRequestDto dto, UUID testSuiteId) {
+    /** Builds an entity owned by the given Metric Set. */
+    public TestSuiteMetricDefinition toEntityForSet(TestSuiteMetricDefinitionRequestDto dto, UUID metricSetId) {
         if (dto == null) {
             return null;
         }
         return TestSuiteMetricDefinition.builder()
-                .testSuiteId(testSuiteId)
+                .metricSetId(metricSetId)
                 .metricDeclarationId(dto.getMetricDeclarationId())
                 .metricDeclarationVersionId(dto.getMetricDeclarationVersionId())
                 .name(dto.getName())
@@ -68,16 +78,8 @@ public class TestSuiteMetricDefinitionMapper {
                 .build();
     }
 
-    /** Builds an entity owned by the given Metric Set (no suite context). */
-    public TestSuiteMetricDefinition toEntityForSet(TestSuiteMetricDefinitionRequestDto dto, UUID metricSetId) {
-        final TestSuiteMetricDefinition entity = toEntity(dto, null);
-        if (entity != null) {
-            entity.setMetricSetId(metricSetId);
-        }
-        return entity;
-    }
-
-    public AggregatedMetricDefinitionResponseDto toAggregatedDto(AggregatedMetricDefinition entity) {
+    /** Suite-scoped aggregated view; {@code testSuiteId} is the suite the metric was read through. */
+    public AggregatedMetricDefinitionResponseDto toAggregatedDto(AggregatedMetricDefinition entity, UUID testSuiteId) {
         if (entity == null) {
             return null;
         }
@@ -105,7 +107,7 @@ public class TestSuiteMetricDefinitionMapper {
 
         return AggregatedMetricDefinitionResponseDto.builder()
                 .id(entity.getId())
-                .testSuiteId(entity.getTestSuiteId())
+                .testSuiteId(testSuiteId)
                 .metricSetId(entity.getMetricSetId())
                 .metricDeclarationId(entity.getMetricDeclarationId())
                 .metricDeclarationVersionId(entity.getMetricDeclarationVersionId())

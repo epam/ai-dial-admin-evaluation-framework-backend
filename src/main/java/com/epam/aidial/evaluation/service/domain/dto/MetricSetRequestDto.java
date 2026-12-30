@@ -26,7 +26,7 @@ public class MetricSetRequestDto {
     @Schema(example = "Faithfulness and answer relevance metrics for RAG applications")
     private String description;
 
-    /** Required on create, ignored on update via PUT; changed only via the visibility and publish endpoints. */
+    /** Required on create, ignored on update via PUT; changed only via the publish endpoint (PRIVATE to PUBLIC). */
     @Schema(
             description = "Catalogue visibility: PUBLIC sets appear in the list endpoint; PRIVATE sets belong to a"
                     + " single suite",

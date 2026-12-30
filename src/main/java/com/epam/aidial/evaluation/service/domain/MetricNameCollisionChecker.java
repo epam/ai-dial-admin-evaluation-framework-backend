@@ -1,13 +1,11 @@
 package com.epam.aidial.evaluation.service.domain;
 
 import com.epam.aidial.evaluation.data.db.model.MetricSet;
-import com.epam.aidial.evaluation.data.db.model.MetricSetDependent;
 import com.epam.aidial.evaluation.data.db.repository.MetricSetRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteMetricDefinitionRepository;
 import com.epam.aidial.evaluation.runner.config.logging.LogExecution;
 import com.epam.aidial.evaluation.service.domain.exception.MetricSetErrorCode;
 import com.epam.aidial.evaluation.service.domain.exception.MetricSetRuleException;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -66,22 +64,15 @@ public class MetricNameCollisionChecker {
     }
 
     /**
-     * Write check (create or rename): the name must not exist in any other set attached to a suite this set is
-     * attached to. Names inside the set itself are covered by the unique index.
+     * Write check (create or rename), for PUBLIC and PRIVATE sets alike: the name must not exist in any other set
+     * attached to a suite this set is attached to. One query regardless of the number of dependent suites. Names
+     * inside the set itself are covered by the unique index.
      *
      * @throws MetricSetRuleException {@code METRIC_NAME_COLLISION}, naming the metric and the affected suites
      */
     public void assertNameFreeForWrite(UUID metricSetId, String metricName) {
-        final String wanted = lower(metricName);
-        final List<String> affectedSuites = new ArrayList<>();
-        for (MetricSetDependent suite : metricSetRepository.findDependents(metricSetId)) {
-            final Set<UUID> otherSets = attachedSetIds(suite.getId());
-            otherSets.remove(metricSetId);
-            if (lowerNames(metricDefinitionRepository.findNamesByMetricSetIds(otherSets))
-                    .contains(wanted)) {
-                affectedSuites.add(suite.getName());
-            }
-        }
+        final List<String> affectedSuites =
+                metricSetRepository.findSuiteNamesWithMetricNameInOtherSets(metricSetId, metricName);
         if (!affectedSuites.isEmpty()) {
             throw collision("Metric name '" + metricName
                     + "' already exists in another metric set attached to test suite(s): "

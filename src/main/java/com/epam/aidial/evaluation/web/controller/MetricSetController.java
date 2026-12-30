@@ -155,7 +155,9 @@ public class MetricSetController {
             description = "Copies the set and its metrics (fresh ids) into a new PUBLIC set; `name` is derived as"
                     + " \"<source> (clone)\" when omitted. With `bindToSuiteId` no set is created: the metrics are"
                     + " copied into that suite's private set (created when missing) and that set is returned. The"
-                    + " source is never modified. An empty body is valid.")
+                    + " source is never modified. An empty body is valid. Metrics that reference test-suite files"
+                    + " (@ef/suites/...) cannot be copied into a PUBLIC set, nor into a suite other than the one owning"
+                    + " the files.")
     @ApiResponse(
             responseCode = "201",
             description = "Metric set cloned successfully",
@@ -167,8 +169,9 @@ public class MetricSetController {
     @ApiResponse(responseCode = "404", description = "Source metric set or target suite not found")
     @ApiResponse(
             responseCode = "409",
-            description = "A PUBLIC set with the resolved name exists, or a metric name collides with the target"
-                    + " suite's other sets (METRIC_NAME_COLLISION)")
+            description = "A PUBLIC set with the resolved name exists, a metric name collides with the target"
+                    + " suite's other sets (METRIC_NAME_COLLISION), or a metric references test-suite files"
+                    + " (SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET)")
     public ResponseEntity<MetricSetResponseDto> clone(
             @Parameter(description = "Source metric set ID") @PathVariable UUID id,
             @Valid @RequestBody(required = false) MetricSetCloneRequestDto requestDto,
@@ -213,7 +216,8 @@ public class MetricSetController {
     @Operation(
             summary = "Delete a metric set",
             description = "Deletes the set and its metric definitions. A PUBLIC set attached to any suite is"
-                    + " rejected with 409; a PRIVATE set is detached from its suite and deleted with its metrics.")
+                    + " rejected with 409; a PRIVATE set is detached from its suite and deleted with its metrics,"
+                    + " and the suite's version is bumped.")
     @ApiResponse(responseCode = "204", description = "Metric set deleted successfully")
     @ApiResponse(responseCode = "404", description = "Metric set not found")
     @ApiResponse(responseCode = "409", description = "PUBLIC set is attached to one or more test suites")
@@ -227,7 +231,9 @@ public class MetricSetController {
     @Operation(
             summary = "Publish a metric set",
             description = "Promotes the set to PUBLIC and optionally sets its name and description in one atomic"
-                    + " operation. When the set is already PUBLIC and nothing changes the call is a no-op.")
+                    + " operation. When the set is already PUBLIC and nothing changes the call is a no-op. A set whose"
+                    + " metrics reference test-suite files (@ef/suites/...) cannot be published: suite files are"
+                    + " deleted with their suite.")
     @ApiResponse(
             responseCode = "200",
             description = "Metric set published (or already PUBLIC — no-op)",
@@ -235,9 +241,15 @@ public class MetricSetController {
                     @Content(
                             mediaType = "application/json",
                             schema = @Schema(implementation = MetricSetResponseDto.class)))
-    @ApiResponse(responseCode = "400", description = "Validation error (name or description too long)")
+    @ApiResponse(
+            responseCode = "400",
+            description = "Validation error (name or description too long), or the owning suite already has the"
+                    + " maximum number of PUBLIC sets attached")
     @ApiResponse(responseCode = "404", description = "Metric set not found")
-    @ApiResponse(responseCode = "409", description = "Duplicate name (UNIQUE_CONSTRAINT_VIOLATION)")
+    @ApiResponse(
+            responseCode = "409",
+            description = "Duplicate name (UNIQUE_CONSTRAINT_VIOLATION), or a metric references test-suite files"
+                    + " (SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET)")
     public ResponseEntity<MetricSetResponseDto> publish(
             @Parameter(description = "Metric set ID") @PathVariable UUID id,
             @Valid @RequestBody MetricSetPublishRequestDto requestDto) {

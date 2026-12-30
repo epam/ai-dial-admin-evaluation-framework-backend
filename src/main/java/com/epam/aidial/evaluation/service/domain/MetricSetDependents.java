@@ -5,7 +5,6 @@ import com.epam.aidial.evaluation.data.db.repository.MetricSetRepository;
 import com.epam.aidial.evaluation.runner.config.logging.LogExecution;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
@@ -14,7 +13,6 @@ import org.springframework.stereotype.Component;
  * stored overall-score reference warnings. Like {@link MetricSetSuiteProvider} this depends only on repositories
  * and providers, never on a service.
  */
-@Slf4j
 @Component
 @LogExecution
 @RequiredArgsConstructor
@@ -24,22 +22,14 @@ public class MetricSetDependents {
     private final MetricSetSuiteProvider suiteProvider;
 
     /**
-     * Refreshes the score-reference warnings of every suite the set is attached to, ascending by id. One suite's
-     * failure is logged with its exception and does not fail the edit or the other suites.
+     * Refreshes the score-reference warnings of every suite the set is attached to, ascending by id, in the
+     * caller's transaction. A failure for any suite fails the whole edit: the refresh writes to the suite rows, and
+     * a failed SQL statement aborts the PostgreSQL transaction, so one suite's failure cannot be isolated from the
+     * edit or from the other suites.
      */
     public void refreshScoreWarnings(UUID metricSetId) {
         for (MetricSetDependent dependent : metricSetRepository.findDependents(metricSetId)) {
-            // Deliberately broad: per-suite isolation boundary, as in RevalidationService's suite fan-out.
-            try {
-                suiteProvider.refreshScoreWarnings(dependent.getId());
-            } catch (RuntimeException e) {
-                log.warn(
-                        "Score warning refresh failed for suite {} after a change of metric set {}: {}",
-                        dependent.getId(),
-                        metricSetId,
-                        e.getMessage(),
-                        e);
-            }
+            suiteProvider.refreshScoreWarnings(dependent.getId());
         }
     }
 }

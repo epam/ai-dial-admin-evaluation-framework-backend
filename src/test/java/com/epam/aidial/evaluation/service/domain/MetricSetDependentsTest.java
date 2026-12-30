@@ -1,8 +1,9 @@
 package com.epam.aidial.evaluation.service.domain;
 
-import static org.mockito.ArgumentMatchers.any;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -15,7 +16,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
-import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -47,15 +47,16 @@ class MetricSetDependentsTest {
     }
 
     @Test
-    @DisplayName("One suite failing to refresh is isolated: the others are still refreshed and nothing is thrown")
-    void refresh_oneFailureDoesNotStopOthers() {
+    @DisplayName("A suite failing to refresh fails the whole edit: a failed write aborts the transaction anyway")
+    void refresh_failurePropagates() {
         when(metricSetRepository.findDependents(SET_ID)).thenReturn(List.of(suite(SUITE_A), suite(SUITE_B)));
         doThrow(new IllegalStateException("boom")).when(suiteProvider).refreshScoreWarnings(eq(SUITE_A));
 
-        dependents.refreshScoreWarnings(SET_ID);
+        assertThatThrownBy(() -> dependents.refreshScoreWarnings(SET_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("boom");
 
-        verify(suiteProvider).refreshScoreWarnings(SUITE_B);
-        verify(suiteProvider, Mockito.times(2)).refreshScoreWarnings(any());
+        verify(suiteProvider, never()).refreshScoreWarnings(SUITE_B);
     }
 
     private static MetricSetDependent suite(UUID id) {

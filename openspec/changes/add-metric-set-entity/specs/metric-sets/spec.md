@@ -9,7 +9,7 @@ Status: **Planned**
 - **THEN** it SHALL contain `id`, `name`, `description`, `visibility`, `version`, `createdBy`, `createdAt`, `updatedAt` and SHALL NOT contain overall-score fields
 
 ### Requirement: Metric Set CRUD endpoints
-The system SHALL provide CRUD endpoints under `/api/v1/metric-sets`. `visibility` is required on create, ignored on `PUT`, and changed only via `PATCH /{id}/visibility` or `POST /{id}/publish`. `PUT` SHALL require `If-Match: <version>`; `GET /{id}` SHALL return an `ETag`.
+The system SHALL provide CRUD endpoints under `/api/v1/metric-sets`. `visibility` is required on create, ignored on `PUT`, and changed only via `POST /{id}/publish`. `PUT` SHALL require `If-Match: <version>`; `GET /{id}` SHALL return an `ETag`.
 Status: **Planned**
 
 #### Scenario: Contract cases
@@ -102,7 +102,7 @@ Status: **Planned**
 - **THEN** exactly one SHALL commit
 
 ### Requirement: Metric Set visibility transition and publish
-`PATCH /api/v1/metric-sets/{id}/visibility` and `POST /api/v1/metric-sets/{id}/publish` SHALL behave as for datasets (optimistic `version`, no row lock): `PRIVATE → PUBLIC` always succeeds (subject to name uniqueness), `PUBLIC → PRIVATE` only with exactly one attached suite (`PRIVATE_TRANSITION_INVALID_BINDING_COUNT` otherwise) and only when that suite has no other private set (`SUITE_ALREADY_HAS_PRIVATE_METRIC_SET` otherwise), repeating the current visibility is a no-op without a `version` bump, publish accepts optional `name`/`description` and is a no-op when nothing changes.
+`POST /api/v1/metric-sets/{id}/publish` SHALL promote the set to PUBLIC under its optimistic `version` (no explicit `SELECT ... FOR UPDATE`), subject to name uniqueness; it accepts optional `name`/`description` and is a no-op without a `version` bump when nothing changes. There is no `PUBLIC → PRIVATE` transition. See the main `metric-sets` spec for the file-reference and cap rules.
 Status: **Planned**
 
 #### Scenario: PUBLIC to PRIVATE with several suites

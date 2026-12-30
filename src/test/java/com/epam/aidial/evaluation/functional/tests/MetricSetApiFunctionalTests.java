@@ -12,6 +12,8 @@ import com.epam.aidial.evaluation.functional.helper.MetaTestDataHelper;
 import com.epam.aidial.evaluation.functional.helper.MetricDeclarationTestDataProvider;
 import com.epam.aidial.evaluation.runner.dto.PageResponseDto;
 import com.epam.aidial.evaluation.runner.dto.TestSuiteResponseDto;
+import com.epam.aidial.evaluation.service.domain.dto.ConstantBindingSourceDto;
+import com.epam.aidial.evaluation.service.domain.dto.MetricParameterBindingDto;
 import com.epam.aidial.evaluation.service.domain.dto.MetricSetCloneRequestDto;
 import com.epam.aidial.evaluation.service.domain.dto.MetricSetDependentSuiteDto;
 import com.epam.aidial.evaluation.service.domain.dto.MetricSetPublishRequestDto;
@@ -247,36 +249,18 @@ public abstract class MetricSetApiFunctionalTests extends BaseFunctionalTest {
     // ---------------------------------------------------------------- set-scoped metric definitions
 
     @Test
-    @DisplayName("Set-scoped metric CRUD works; a name clashing with another set of a dependent suite is accepted for a"
-            + " PUBLIC set and flagged invalid on the suite's metric list")
+    @DisplayName("Set-scoped metric CRUD works; every write returns the bumped set version as ETag")
     void setScopedMetricDefinitions() {
         MetricSet set = metaTestDataHelper.createMetricSet(uniqueName(), MetricSetVisibility.PUBLIC);
-        MetricSet neighbour = publicSetWithMetric("Taken");
         metaTestDataHelper.attachMetricSet(suite.getId(), set.getId());
-        metaTestDataHelper.attachMetricSet(suite.getId(), neighbour.getId());
         String base = "/metric-sets/" + set.getId() + "/metric-definitions";
 
         ResponseEntity<TestSuiteMetricDefinitionResponseDto> created = restTemplate.postForEntity(
                 apiUrl(base), jsonEntity(metric("Own")), TestSuiteMetricDefinitionResponseDto.class);
         assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(created.getHeaders().getETag()).isEqualTo("\"1\"");
         UUID metricId = created.getBody().getId();
         assertThat(created.getBody().getMetricSetId()).isEqualTo(set.getId());
-
-        // A PUBLIC set is not name-checked on write (it would query every dependent suite); the clash is flagged
-        // on the suite's metrics instead.
-        ResponseEntity<TestSuiteMetricDefinitionResponseDto> clashing = restTemplate.postForEntity(
-                apiUrl(base), jsonEntity(metric("taken")), TestSuiteMetricDefinitionResponseDto.class);
-        assertThat(clashing.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        ResponseEntity<PageResponseDto<TestSuiteMetricDefinitionResponseDto>> suiteMetrics = restTemplate.exchange(
-                apiUrl("/test-suites/" + suite.getId() + "/metric-definitions"),
-                HttpMethod.GET,
-                null,
-                new ParameterizedTypeReference<>() {});
-        assertThat(suiteMetrics.getBody().getContent())
-                .filteredOn(m -> m.getName().equalsIgnoreCase("taken"))
-                .hasSize(2)
-                .allSatisfy(m -> assertThat(m.isValid()).isFalse());
-        restTemplate.exchange(apiUrl(base + "/" + clashing.getBody().getId()), HttpMethod.DELETE, null, Void.class);
 
         assertThat(restTemplate
                         .getForEntity(apiUrl(base + "/" + metricId), TestSuiteMetricDefinitionResponseDto.class)
@@ -289,11 +273,133 @@ public abstract class MetricSetApiFunctionalTests extends BaseFunctionalTest {
                 jsonEntity(metric("Renamed")),
                 TestSuiteMetricDefinitionResponseDto.class);
         assertThat(updated.getBody().getName()).isEqualTo("Renamed");
-        assertThat(restTemplate
-                        .exchange(apiUrl(base + "/" + metricId), HttpMethod.DELETE, null, Void.class)
-                        .getStatusCode())
-                .isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(updated.getHeaders().getETag()).isEqualTo("\"2\"");
+        ResponseEntity<Void> deleted =
+                restTemplate.exchange(apiUrl(base + "/" + metricId), HttpMethod.DELETE, null, Void.class);
+        assertThat(deleted.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(deleted.getHeaders().getETag()).isEqualTo("\"3\"");
         assertThat(metricDefinitionRepository.countByMetricSetId(set.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName(
+            "A PUBLIC set write whose name exists in another set of a dependent suite is 409 METRIC_NAME_COLLISION")
+    void publicSetWriteCollisionIsRefused() {
+        MetricSet set = metaTestDataHelper.createMetricSet(uniqueName(), MetricSetVisibility.PUBLIC);
+        MetricSet neighbour = publicSetWithMetric("Taken");
+        metaTestDataHelper.attachMetricSet(suite.getId(), set.getId());
+        metaTestDataHelper.attachMetricSet(suite.getId(), neighbour.getId());
+
+        ResponseEntity<Map<String, Object>> clashing =
+                post("/metric-sets/" + set.getId() + "/metric-definitions", metric("taken"));
+
+        assertThat(clashing.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(clashing.getBody()).containsEntry("code", "METRIC_NAME_COLLISION");
+        assertThat((String) clashing.getBody().get("message")).contains(suite.getName());
+        assertThat(metricDefinitionRepository.countByMetricSetId(set.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName("A duplicate name left behind by a concurrent write is flagged invalid on the suite's metric list")
+    void concurrentDuplicateIsFlaggedOnRead() {
+        MetricSet first = publicSetWithMetric("Taken");
+        MetricSet second = publicSetWithMetric("taken");
+        metaTestDataHelper.attachMetricSet(suite.getId(), first.getId());
+        metaTestDataHelper.attachMetricSet(suite.getId(), second.getId());
+
+        ResponseEntity<PageResponseDto<TestSuiteMetricDefinitionResponseDto>> suiteMetrics = restTemplate.exchange(
+                apiUrl("/test-suites/" + suite.getId() + "/metric-definitions"),
+                HttpMethod.GET,
+                null,
+                new ParameterizedTypeReference<>() {});
+
+        assertThat(suiteMetrics.getBody().getContent())
+                .hasSize(2)
+                .allSatisfy(m -> assertThat(m.isValid()).isFalse());
+    }
+
+    @Test
+    @DisplayName(
+            "A set-scoped write with a stale If-Match is 409 VERSION_CONFLICT and writes nothing; a current one passes")
+    void setScopedWriteHonoursIfMatch() {
+        MetricSet set = metaTestDataHelper.createMetricSet(uniqueName(), MetricSetVisibility.PUBLIC);
+        String base = "/metric-sets/" + set.getId() + "/metric-definitions";
+        restTemplate.postForEntity(
+                apiUrl(base), jsonEntity(metric("First")), TestSuiteMetricDefinitionResponseDto.class);
+
+        ResponseEntity<Map<String, Object>> stale = restTemplate.exchange(
+                apiUrl(base),
+                HttpMethod.POST,
+                ifMatchEntity("\"0\"", metric("Second")),
+                new ParameterizedTypeReference<>() {});
+        ResponseEntity<TestSuiteMetricDefinitionResponseDto> current = restTemplate.exchange(
+                apiUrl(base),
+                HttpMethod.POST,
+                ifMatchEntity("\"1\"", metric("Third")),
+                TestSuiteMetricDefinitionResponseDto.class);
+
+        assertThat(stale.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(stale.getBody()).containsEntry("code", "VERSION_CONFLICT");
+        assertThat(current.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(current.getHeaders().getETag()).isEqualTo("\"2\"");
+        assertThat(metricDefinitionRepository.findNamesByMetricSetIds(List.of(set.getId())))
+                .containsExactlyInAnyOrder("First", "Third");
+    }
+
+    // ---------------------------------------------------------------- suite file references
+
+    @Test
+    @DisplayName("Publishing a set whose metric references suite files is 409 and the set stays PRIVATE")
+    void publishWithSuiteFileReferenceIsRefused() {
+        MetricSet privateSet = metaTestDataHelper.findOrCreatePrivateMetricSet(suite.getId());
+        metaTestDataHelper.createMetricDefinitionInSet(
+                privateSet.getId(), ACCURACY_ID, ACCURACY_VERSION_ID, "WithFile", suiteFileBinding(suite.getId()));
+
+        ResponseEntity<Map<String, Object>> response = post(
+                "/metric-sets/" + privateSet.getId() + "/publish",
+                MetricSetPublishRequestDto.builder().name(uniqueName()).build());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody()).containsEntry("code", "SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET");
+        assertThat(metricSetRepository
+                        .findById(privateSet.getId())
+                        .orElseThrow()
+                        .getVisibility())
+                .isEqualTo(MetricSetVisibility.PRIVATE);
+    }
+
+    @Test
+    @DisplayName("Writing a metric with a suite file reference into a PUBLIC set is 409; a public/ reference is fine")
+    void publicSetWriteWithSuiteFileReferenceIsRefused() {
+        MetricSet set = metaTestDataHelper.createMetricSet(uniqueName(), MetricSetVisibility.PUBLIC);
+        String base = "/metric-sets/" + set.getId() + "/metric-definitions";
+
+        ResponseEntity<Map<String, Object>> suiteRef =
+                post(base, metricWithConstant("SuiteFile", "@ef/suites/" + suite.getId() + "/doc.pdf"));
+        ResponseEntity<Map<String, Object>> publicRef = post(base, metricWithConstant("PublicFile", "public/doc.pdf"));
+
+        assertThat(suiteRef.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(suiteRef.getBody()).containsEntry("code", "SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET");
+        assertThat(publicRef.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(metricDefinitionRepository.findNamesByMetricSetIds(List.of(set.getId())))
+                .containsExactly("PublicFile");
+    }
+
+    @Test
+    @DisplayName("Cloning a suite's private set into another suite is 409 when it references the first suite's files")
+    void cloneIntoOtherSuiteWithForeignFileReferenceIsRefused() {
+        MetricSet privateSet = metaTestDataHelper.findOrCreatePrivateMetricSet(suite.getId());
+        metaTestDataHelper.createMetricDefinitionInSet(
+                privateSet.getId(), ACCURACY_ID, ACCURACY_VERSION_ID, "WithFile", suiteFileBinding(suite.getId()));
+        TestSuite other = metaTestDataHelper.createTestSuite("api-other-" + UUID.randomUUID());
+
+        ResponseEntity<Map<String, Object>> response = post(
+                "/metric-sets/" + privateSet.getId() + "/clone",
+                MetricSetCloneRequestDto.builder().bindToSuiteId(other.getId()).build());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody()).containsEntry("code", "SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET");
+        assertThat(metricSetRepository.findAttachedPrivateSet(other.getId())).isEmpty();
     }
 
     // ---------------------------------------------------------------- clone
@@ -463,6 +569,20 @@ public abstract class MetricSetApiFunctionalTests extends BaseFunctionalTest {
                 .description("api test")
                 .visibility(MetricSetVisibility.PUBLIC)
                 .build();
+    }
+
+    private static String suiteFileBinding(UUID suiteId) {
+        return "[{\"property\":\"doc\",\"source\":{\"type\":\"Constant\",\"value\":\"@ef/suites/" + suiteId
+                + "/doc.pdf\"}}]";
+    }
+
+    private static TestSuiteMetricDefinitionRequestDto metricWithConstant(String name, String value) {
+        final TestSuiteMetricDefinitionRequestDto dto = metric(name);
+        dto.setInputBindings(List.of(MetricParameterBindingDto.builder()
+                .property("doc")
+                .source(ConstantBindingSourceDto.builder().value(value).build())
+                .build()));
+        return dto;
     }
 
     private static TestSuiteMetricDefinitionRequestDto metric(String name) {

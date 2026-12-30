@@ -4,6 +4,7 @@ import com.epam.aidial.evaluation.constants.ValidationConstants;
 import com.epam.aidial.evaluation.runner.config.logging.LogExecution;
 import com.epam.aidial.evaluation.runner.dto.PageResponseDto;
 import com.epam.aidial.evaluation.service.domain.MetricSetMetricDefinitionService;
+import com.epam.aidial.evaluation.service.domain.dto.MetricDefinitionWriteResult;
 import com.epam.aidial.evaluation.service.domain.dto.TestSuiteMetricDefinitionRequestDto;
 import com.epam.aidial.evaluation.service.domain.dto.TestSuiteMetricDefinitionResponseDto;
 import com.epam.aidial.evaluation.web.pagination.FilterParam;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,9 +29,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -40,14 +42,22 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Metric Set Metric Definitions", description = "Manage the metric definitions inside a metric set")
 public class MetricSetMetricDefinitionController {
 
+    private static final String IF_MATCH_DESCRIPTION =
+            "Optional current metric set version (ETag of GET /metric-sets/{id} or of the previous write);"
+                    + " 409 VERSION_CONFLICT when it does not match";
+
     private final MetricSetMetricDefinitionService service;
     private final PaginationParamResolver paginationParamResolver;
+    private final EntityVersionHeaders versionHeaders;
 
     @PostMapping
     @Operation(
             summary = "Create a metric definition in a metric set",
             description = "Adds a metric definition to the set. The client must supply metricDeclarationVersionId"
-                    + " explicitly. For a PUBLIC set, every suite it is attached to is revalidated.")
+                    + " explicitly. The name must not exist in another set attached to any suite this set is"
+                    + " attached to. A metric of a PUBLIC set must not reference test-suite files (@ef/suites/...)."
+                    + " Every write bumps the set version, returned as ETag; send it as If-Match on the next write"
+                    + " to guard against concurrent edits.")
     @ApiResponse(
             responseCode = "201",
             description = "Metric definition created",
@@ -59,13 +69,20 @@ public class MetricSetMetricDefinitionController {
     @ApiResponse(responseCode = "404", description = "Metric set or metric declaration version not found")
     @ApiResponse(
             responseCode = "409",
-            description = "Duplicate name in the set (UNIQUE_CONSTRAINT_VIOLATION), or a name collision with another"
-                    + " set attached to a dependent suite (METRIC_NAME_COLLISION)")
-    @ResponseStatus(HttpStatus.CREATED)
-    public TestSuiteMetricDefinitionResponseDto create(
+            description = "Duplicate name in the set (UNIQUE_CONSTRAINT_VIOLATION), a name collision with another"
+                    + " set attached to a dependent suite (METRIC_NAME_COLLISION), a test-suite file reference in a"
+                    + " PUBLIC set (SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET), or a stale If-Match"
+                    + " (VERSION_CONFLICT)")
+    public ResponseEntity<TestSuiteMetricDefinitionResponseDto> create(
             @Parameter(description = "Metric set ID") @PathVariable UUID metricSetId,
+            @Parameter(description = IF_MATCH_DESCRIPTION) @RequestHeader(value = "If-Match", required = false)
+                    String ifMatch,
             @Valid @RequestBody TestSuiteMetricDefinitionRequestDto dto) {
-        return service.create(metricSetId, dto);
+        final MetricDefinitionWriteResult result =
+                service.create(metricSetId, dto, versionHeaders.parseOptionalIfMatch(ifMatch));
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .eTag(versionHeaders.etag(result.metricSetVersion()))
+                .body(result.metricDefinition());
     }
 
     @GetMapping("/{id}")
@@ -116,7 +133,8 @@ public class MetricSetMetricDefinitionController {
     @Operation(
             summary = "Update a metric definition in a metric set",
             description = "Updates a metric definition. Removing or renaming a metric that a dependent suite's"
-                    + " overall score references is rejected with METRIC_SET_METRIC_IN_USE.")
+                    + " overall score references is rejected with METRIC_SET_METRIC_IN_USE. The set version is"
+                    + " bumped and returned as ETag.")
     @ApiResponse(
             responseCode = "200",
             description = "Metric definition updated",
@@ -128,26 +146,36 @@ public class MetricSetMetricDefinitionController {
     @ApiResponse(responseCode = "404", description = "Metric definition or metric declaration version not found")
     @ApiResponse(
             responseCode = "409",
-            description = "Duplicate name, METRIC_NAME_COLLISION, or METRIC_SET_METRIC_IN_USE")
-    public TestSuiteMetricDefinitionResponseDto update(
+            description = "Duplicate name, METRIC_NAME_COLLISION, METRIC_SET_METRIC_IN_USE,"
+                    + " SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET, or VERSION_CONFLICT")
+    public ResponseEntity<TestSuiteMetricDefinitionResponseDto> update(
             @Parameter(description = "Metric set ID") @PathVariable UUID metricSetId,
             @Parameter(description = "Metric definition ID") @PathVariable UUID id,
+            @Parameter(description = IF_MATCH_DESCRIPTION) @RequestHeader(value = "If-Match", required = false)
+                    String ifMatch,
             @Valid @RequestBody TestSuiteMetricDefinitionRequestDto dto) {
-        return service.update(metricSetId, id, dto);
+        final MetricDefinitionWriteResult result =
+                service.update(metricSetId, id, dto, versionHeaders.parseOptionalIfMatch(ifMatch));
+        return ResponseEntity.ok()
+                .eTag(versionHeaders.etag(result.metricSetVersion()))
+                .body(result.metricDefinition());
     }
 
     @DeleteMapping("/{id}")
     @Operation(
             summary = "Delete a metric definition from a metric set",
             description = "Deletes a metric definition. Rejected with METRIC_SET_METRIC_IN_USE when a dependent"
-                    + " suite's overall score references it. An emptied set is kept.")
+                    + " suite's overall score references it. An emptied set is kept. The set version is bumped and"
+                    + " returned as ETag.")
     @ApiResponse(responseCode = "204", description = "Metric definition deleted")
     @ApiResponse(responseCode = "404", description = "Metric definition not found")
-    @ApiResponse(responseCode = "409", description = "METRIC_SET_METRIC_IN_USE")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(
+    @ApiResponse(responseCode = "409", description = "METRIC_SET_METRIC_IN_USE or VERSION_CONFLICT")
+    public ResponseEntity<Void> delete(
             @Parameter(description = "Metric set ID") @PathVariable UUID metricSetId,
-            @Parameter(description = "Metric definition ID") @PathVariable UUID id) {
-        service.delete(metricSetId, id);
+            @Parameter(description = "Metric definition ID") @PathVariable UUID id,
+            @Parameter(description = IF_MATCH_DESCRIPTION) @RequestHeader(value = "If-Match", required = false)
+                    String ifMatch) {
+        final long version = service.delete(metricSetId, id, versionHeaders.parseOptionalIfMatch(ifMatch));
+        return ResponseEntity.noContent().eTag(versionHeaders.etag(version)).build();
     }
 }

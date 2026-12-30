@@ -2,9 +2,11 @@ package com.epam.aidial.evaluation.data.db.repository;
 
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.METRIC_SETS;
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.TEST_SUITES;
+import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.TEST_SUITE_METRIC_DEFINITIONS;
 import static com.epam.aidial.evaluation.data.db.jooq.meta.Tables.TEST_SUITE_METRIC_SETS;
 
 import com.epam.aidial.evaluation.data.db.exception.OptimisticLockException;
+import com.epam.aidial.evaluation.data.db.jooq.meta.tables.TestSuiteMetricSets;
 import com.epam.aidial.evaluation.data.db.jooq.meta.tables.records.MetricSetsRecord;
 import com.epam.aidial.evaluation.data.db.mapper.MetricSetRecordMapper;
 import com.epam.aidial.evaluation.data.db.model.MetricSet;
@@ -195,12 +197,19 @@ public class PostgresMetricSetRepository implements MetricSetRepository {
     }
 
     @Override
-    public void bumpVersion(UUID id) {
-        dsl.update(METRIC_SETS)
+    public long bumpVersion(UUID id, Long expectedVersion) {
+        Condition condition = METRIC_SETS.ID.eq(id.toString());
+        if (expectedVersion != null) {
+            condition = condition.and(METRIC_SETS.VERSION.eq(expectedVersion));
+        }
+        return dsl.update(METRIC_SETS)
                 .set(METRIC_SETS.VERSION, METRIC_SETS.VERSION.add(1))
                 .set(METRIC_SETS.UPDATED_AT_MS, transactionTimestampContext.getTimestamp())
-                .where(METRIC_SETS.ID.eq(id.toString()))
-                .execute();
+                .where(condition)
+                .returning(METRIC_SETS.VERSION)
+                .fetchOptional(METRIC_SETS.VERSION)
+                .orElseThrow(() -> new OptimisticLockException(
+                        "Metric set version conflict: expected version " + expectedVersion + " for id " + id));
     }
 
     @Override
@@ -294,6 +303,27 @@ public class PostgresMetricSetRepository implements MetricSetRepository {
                 .where(TEST_SUITE_METRIC_SETS.METRIC_SET_ID.eq(metricSetId.toString()))
                 .fetchOne(0, Long.class);
         return count != null ? count : 0L;
+    }
+
+    @Override
+    public List<String> findSuiteNamesWithMetricNameInOtherSets(UUID metricSetId, String metricName) {
+        final TestSuiteMetricSets ownLink = TEST_SUITE_METRIC_SETS.as("own_link");
+        final TestSuiteMetricSets siblingLink = TEST_SUITE_METRIC_SETS.as("sibling_link");
+        // own_link: suites this set is attached to; sibling_link: the other sets of those suites; the metric lookup
+        // matches uq_tsmd_set_name (metric_set_id, LOWER(name)).
+        return dsl.selectDistinct(TEST_SUITES.NAME)
+                .from(ownLink)
+                .join(siblingLink)
+                .on(siblingLink.TEST_SUITE_ID.eq(ownLink.TEST_SUITE_ID))
+                .and(siblingLink.METRIC_SET_ID.ne(ownLink.METRIC_SET_ID))
+                .join(TEST_SUITE_METRIC_DEFINITIONS)
+                .on(TEST_SUITE_METRIC_DEFINITIONS.METRIC_SET_ID.eq(siblingLink.METRIC_SET_ID))
+                .and(DSL.lower(TEST_SUITE_METRIC_DEFINITIONS.NAME).eq(DSL.lower(DSL.val(metricName))))
+                .join(TEST_SUITES)
+                .on(TEST_SUITES.ID.eq(ownLink.TEST_SUITE_ID))
+                .where(ownLink.METRIC_SET_ID.eq(metricSetId.toString()))
+                .orderBy(TEST_SUITES.NAME.asc())
+                .fetch(TEST_SUITES.NAME);
     }
 
     private long count(Condition condition) {

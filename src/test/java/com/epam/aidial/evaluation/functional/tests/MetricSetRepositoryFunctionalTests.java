@@ -3,6 +3,7 @@ package com.epam.aidial.evaluation.functional.tests;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.epam.aidial.evaluation.data.db.exception.OptimisticLockException;
 import com.epam.aidial.evaluation.data.db.model.MetricSet;
 import com.epam.aidial.evaluation.data.db.model.MetricSetVisibility;
 import com.epam.aidial.evaluation.data.db.model.TestSuite;
@@ -10,9 +11,11 @@ import com.epam.aidial.evaluation.data.db.model.pagination.Page;
 import com.epam.aidial.evaluation.data.db.model.pagination.PageRequest;
 import com.epam.aidial.evaluation.data.db.repository.MetricSetRepository;
 import com.epam.aidial.evaluation.data.db.repository.TestSuiteMetricDefinitionRepository;
+import com.epam.aidial.evaluation.data.db.repository.TestSuiteRepository;
 import com.epam.aidial.evaluation.data.db.transaction.timestamp.TransactionTimestampContext;
 import com.epam.aidial.evaluation.functional.helper.MetaTestDataHelper;
 import com.epam.aidial.evaluation.functional.helper.MetricDeclarationTestDataProvider;
+import com.epam.aidial.evaluation.service.domain.MetricSetService;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -23,6 +26,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -55,6 +59,12 @@ public abstract class MetricSetRepositoryFunctionalTests extends BaseFunctionalT
 
     @Autowired
     private TransactionTimestampContext transactionTimestampContext;
+
+    @Autowired
+    private MetricSetService metricSetService;
+
+    @Autowired
+    private TestSuiteRepository testSuiteRepository;
 
     @BeforeEach
     void setUp() {
@@ -173,7 +183,6 @@ public abstract class MetricSetRepositoryFunctionalTests extends BaseFunctionalT
                 .satisfies(m -> {
                     assertThat(m.getName()).isEqualTo("Shared");
                     assertThat(m.getMetricSetId()).isEqualTo(shared.getId());
-                    assertThat(m.getTestSuiteId()).isEqualTo(suiteB.getId());
                 });
         assertThat(tsmdRepository.countByMetricSetId(shared.getId())).isEqualTo(1);
         assertThat(tsmdRepository.findNamesByMetricSetIds(List.of(shared.getId())))
@@ -235,6 +244,108 @@ public abstract class MetricSetRepositoryFunctionalTests extends BaseFunctionalT
         assertThat(tsmdRepository.countByMetricSetId(set.getId())).isZero();
     }
 
+    @Test
+    @DisplayName("Two concurrent first adds to one suite share one private set instead of one failing on the trigger")
+    void concurrentFindOrCreatePrivateSetYieldsOneSet() throws Exception {
+        TestSuite suite = metaTestDataHelper.createTestSuite("ms-race-create-" + UUID.randomUUID());
+        CountDownLatch firstCreated = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<UUID> firstTx = executor.submit(() -> inMetaTransaction(() -> {
+                UUID id = metricSetService
+                        .findOrCreatePrivateSet(suite.getId(), null)
+                        .getId();
+                firstCreated.countDown();
+                sleepQuietly(500);
+                return id;
+            }));
+            Future<UUID> secondTx = executor.submit(() -> {
+                awaitQuietly(firstCreated);
+                return inMetaTransaction(() -> metricSetService
+                        .findOrCreatePrivateSet(suite.getId(), null)
+                        .getId());
+            });
+
+            UUID first = firstTx.get(30, TimeUnit.SECONDS);
+            UUID second = secondTx.get(30, TimeUnit.SECONDS);
+
+            assertThat(second).isEqualTo(first);
+            assertThat(metricSetRepository.findAttachedSets(suite.getId()))
+                    .extracting(MetricSet::getId)
+                    .containsExactly(first);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("The write-time name lookup finds suites where another attached set has the name, ignoring case")
+    void findSuiteNamesWithMetricNameInOtherSets() {
+        TestSuite clashing = metaTestDataHelper.createTestSuite("ms-clash-" + UUID.randomUUID());
+        TestSuite clean = metaTestDataHelper.createTestSuite("ms-clean-" + UUID.randomUUID());
+        MetricSet edited =
+                metaTestDataHelper.createMetricSet("ms-edited-" + UUID.randomUUID(), MetricSetVisibility.PUBLIC);
+        MetricSet sibling =
+                metaTestDataHelper.createMetricSet("ms-sibling-" + UUID.randomUUID(), MetricSetVisibility.PUBLIC);
+        metaTestDataHelper.createMetricDefinitionInSet(sibling.getId(), ACCURACY_ID, ACCURACY_VERSION_ID, "Taken");
+        metaTestDataHelper.createMetricDefinitionInSet(edited.getId(), ACCURACY_ID, ACCURACY_VERSION_ID, "Own");
+        metaTestDataHelper.attachMetricSet(clashing.getId(), edited.getId());
+        metaTestDataHelper.attachMetricSet(clashing.getId(), sibling.getId());
+        metaTestDataHelper.attachMetricSet(clean.getId(), edited.getId());
+
+        assertThat(metricSetRepository.findSuiteNamesWithMetricNameInOtherSets(edited.getId(), "TAKEN"))
+                .containsExactly(clashing.getName());
+        // The set's own metrics are covered by its unique index, not by this lookup.
+        assertThat(metricSetRepository.findSuiteNamesWithMetricNameInOtherSets(edited.getId(), "Own"))
+                .isEmpty();
+        assertThat(metricSetRepository.findSuiteNamesWithMetricNameInOtherSets(edited.getId(), "Free"))
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("The binding scan returns only the set's metrics whose config or input bindings contain the fragment")
+    void findBindingsContainingMatchesSubstring() {
+        MetricSet set = metaTestDataHelper.createMetricSet("ms-scan-" + UUID.randomUUID(), MetricSetVisibility.PUBLIC);
+        UUID suiteId = UUID.randomUUID();
+        metaTestDataHelper.createMetricDefinitionInSet(
+                set.getId(),
+                ACCURACY_ID,
+                ACCURACY_VERSION_ID,
+                "WithSuiteFile",
+                "[{\"property\":\"doc\",\"source\":{\"type\":\"Constant\",\"value\":\"@ef/suites/" + suiteId
+                        + "/a.pdf\"}}]");
+        metaTestDataHelper.createMetricDefinitionInSet(
+                set.getId(),
+                ACCURACY_ID,
+                ACCURACY_VERSION_ID,
+                "WithPublicFile",
+                "[{\"property\":\"doc\",\"source\":{\"type\":\"Constant\",\"value\":\"public/a.pdf\"}}]");
+
+        assertThat(tsmdRepository.findBindingsContaining(set.getId(), "@ef/suites/"))
+                .singleElement()
+                .satisfies(m -> {
+                    assertThat(m.getName()).isEqualTo("WithSuiteFile");
+                    assertThat(m.getInputBindings()).contains(suiteId.toString());
+                });
+    }
+
+    @Test
+    @DisplayName("The suite version bump is unconditional without an expected version and guarded with one")
+    void suiteVersionBump() {
+        TestSuite suite = metaTestDataHelper.createTestSuite("ms-bump-" + UUID.randomUUID());
+        long start = testSuiteRepository.findById(suite.getId()).orElseThrow().getVersion();
+
+        long bumped = inMetaTransaction(() -> testSuiteRepository.bumpVersion(suite.getId(), null, 1L));
+        long guarded = inMetaTransaction(() -> testSuiteRepository.bumpVersion(suite.getId(), bumped, 2L));
+
+        assertThat(bumped).isEqualTo(start + 1);
+        assertThat(guarded).isEqualTo(start + 2);
+        assertThatThrownBy(() -> inMetaTransaction(() -> testSuiteRepository.bumpVersion(suite.getId(), start, 3L)))
+                .isInstanceOf(OptimisticLockException.class);
+        assertThat(testSuiteRepository.findById(suite.getId()).orElseThrow().getVersion())
+                .isEqualTo(start + 2);
+    }
+
     private record Attach(UUID suiteId, UUID setId) {}
 
     /**
@@ -272,6 +383,13 @@ public abstract class MetricSetRepositoryFunctionalTests extends BaseFunctionalT
         new TransactionTemplate(metaTransactionManager).executeWithoutResult(status -> {
             transactionTimestampContext.initializeIfAbsent();
             work.run();
+        });
+    }
+
+    private <T> T inMetaTransaction(Supplier<T> work) {
+        return new TransactionTemplate(metaTransactionManager).execute(status -> {
+            transactionTimestampContext.initializeIfAbsent();
+            return work.get();
         });
     }
 

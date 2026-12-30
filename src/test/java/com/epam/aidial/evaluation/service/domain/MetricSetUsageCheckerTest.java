@@ -9,8 +9,6 @@ import static org.mockito.Mockito.when;
 import com.epam.aidial.evaluation.data.db.model.MetricSetDependent;
 import com.epam.aidial.evaluation.data.db.model.TestSuite;
 import com.epam.aidial.evaluation.data.db.repository.MetricSetRepository;
-import com.epam.aidial.evaluation.runner.dto.ValidationWarningCode;
-import com.epam.aidial.evaluation.runner.dto.ValidationWarningDto;
 import com.epam.aidial.evaluation.service.domain.exception.MetricSetErrorCode;
 import com.epam.aidial.evaluation.service.domain.exception.MetricSetRuleException;
 import java.util.List;
@@ -64,24 +62,6 @@ class MetricSetUsageCheckerTest {
     }
 
     @Test
-    @DisplayName("Only the unresolved-reference warnings count as references")
-    void otherWarnings_areNotReferences() {
-        TestSuite suite = TestSuite.builder().id(SUITE_ID).build();
-        when(scoreReferenceValidator.validate(suite, Set.of()))
-                .thenReturn(List.of(
-                        ValidationWarningDto.builder()
-                                .fieldName("overallScore")
-                                .code(ValidationWarningCode.UNSUPPORTED_SCORE_FUNCTION)
-                                .build(),
-                        ValidationWarningDto.builder()
-                                .fieldName("Faithfulness")
-                                .code(ValidationWarningCode.UNRESOLVED_REFERENCE)
-                                .build()));
-
-        assertThat(checker.referencedNames(suite)).containsExactly("Faithfulness");
-    }
-
-    @Test
     @DisplayName("Nothing to check when no metric is being removed")
     void emptyNames_noLookups() {
         checker.assertNotReferenced(SET_ID, Set.of());
@@ -97,10 +77,6 @@ class MetricSetUsageCheckerTest {
                         .name("Suite One")
                         .build()));
         when(suiteProvider.getSuite(SUITE_ID)).thenReturn(suite);
-        when(scoreReferenceValidator.validate(suite, Set.of()))
-                .thenReturn(List.of(ValidationWarningDto.builder()
-                        .fieldName(metricName)
-                        .code(ValidationWarningCode.UNRESOLVED_REFERENCE)
-                        .build()));
+        when(scoreReferenceValidator.referencedMetricNames(suite)).thenReturn(Set.of(metricName));
     }
 }

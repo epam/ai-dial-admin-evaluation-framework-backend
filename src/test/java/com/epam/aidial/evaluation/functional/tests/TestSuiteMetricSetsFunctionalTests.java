@@ -34,6 +34,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -161,6 +163,49 @@ public abstract class TestSuiteMetricSetsFunctionalTests extends BaseFunctionalT
                 .toList();
         assertThat(putMetricSets(twentyOne).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(getSuite().getMetricSetIds()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("A replace that changes the attachments bumps the suite version and ETag; a no-op replace does not")
+    void putBumpsSuiteVersionOnlyWhenAttachmentsChange() {
+        MetricSet one = publicSetWithMetric("One");
+        final long before = getSuite().getVersion();
+
+        ResponseEntity<TestSuiteResponseDto> changed = putMetricSets(List.of(one.getId()));
+        ResponseEntity<TestSuiteResponseDto> unchanged = putMetricSets(List.of(one.getId()));
+
+        assertThat(changed.getBody().getVersion()).isEqualTo(before + 1);
+        assertThat(changed.getHeaders().getETag()).isEqualTo("\"" + (before + 1) + "\"");
+        assertThat(unchanged.getBody().getVersion()).isEqualTo(before + 1);
+    }
+
+    @Test
+    @DisplayName("A replace with a stale If-Match is 409 VERSION_CONFLICT and leaves the attachments unchanged")
+    void putWithStaleIfMatchIsConflict() {
+        MetricSet one = publicSetWithMetric("One");
+        final long version = getSuite().getVersion();
+
+        ResponseEntity<String> stale = putMetricSets(List.of(one.getId()), "\"" + (version + 5) + "\"", String.class);
+        ResponseEntity<TestSuiteResponseDto> current =
+                putMetricSets(List.of(one.getId()), "\"" + version + "\"", TestSuiteResponseDto.class);
+
+        assertThat(stale.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(stale.getBody()).contains("VERSION_CONFLICT");
+        assertThat(current.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(current.getBody().getMetricSetIds()).containsExactly(one.getId());
+        assertThat(current.getBody().getVersion()).isEqualTo(version + 1);
+    }
+
+    @Test
+    @DisplayName(
+            "Adding a metric through the legacy suite endpoint does not change the suite version (ETag stays valid)")
+    void aliasAddKeepsSuiteVersion() {
+        final long before = getSuite().getVersion();
+
+        addMetric("Own");
+
+        assertThat(metricSetRepository.findAttachedPrivateSet(suite.getId())).isPresent();
+        assertThat(getSuite().getVersion()).isEqualTo(before);
     }
 
     // ---------------------------------------------------------------- alias
@@ -338,7 +383,7 @@ public abstract class TestSuiteMetricSetsFunctionalTests extends BaseFunctionalT
                         new WeightedMean(List.of(new WeightedMetric("Referenced", "score", BigDecimal.ONE)))));
         UUID metricId = findMetricIdByName("Referenced");
 
-        assertThatThrownBy(() -> metricDefinitionService.delete(shared.getId(), metricId))
+        assertThatThrownBy(() -> metricDefinitionService.delete(shared.getId(), metricId, null))
                 .isInstanceOfSatisfying(
                         MetricSetRuleException.class,
                         ex -> assertThat(ex.getErrorCode()).isEqualTo(MetricSetErrorCode.METRIC_SET_METRIC_IN_USE));
@@ -356,7 +401,7 @@ public abstract class TestSuiteMetricSetsFunctionalTests extends BaseFunctionalT
         MetricSet second = publicSetWithMetric("faithfulness");
 
         assertThatThrownBy(() -> metricSetService.replaceAttachedPublicSets(
-                        suite.getId(), List.of(first.getId(), second.getId())))
+                        suite.getId(), List.of(first.getId(), second.getId()), null))
                 .isInstanceOfSatisfying(
                         MetricSetRuleException.class,
                         ex -> assertThat(ex.getErrorCode()).isEqualTo(MetricSetErrorCode.METRIC_NAME_COLLISION));
@@ -393,7 +438,7 @@ public abstract class TestSuiteMetricSetsFunctionalTests extends BaseFunctionalT
         assertThat(scoreWarnings(getSuite())).isNotEmpty();
         UUID metricId = findMetricIdByName("Old");
 
-        metricDefinitionService.update(shared.getId(), metricId, request("New"));
+        metricDefinitionService.update(shared.getId(), metricId, request("New"), null);
 
         assertThat(scoreWarnings(getSuite())).isEmpty();
     }
@@ -489,6 +534,19 @@ public abstract class TestSuiteMetricSetsFunctionalTests extends BaseFunctionalT
                         .metricSetIds(ids)
                         .build()),
                 TestSuiteResponseDto.class);
+    }
+
+    private <T> ResponseEntity<T> putMetricSets(List<UUID> ids, String ifMatch, Class<T> type) {
+        final HttpEntity<TestSuiteMetricSetsRequestDto> base = jsonEntity(
+                TestSuiteMetricSetsRequestDto.builder().metricSetIds(ids).build());
+        final HttpHeaders headers = new HttpHeaders();
+        headers.putAll(base.getHeaders());
+        headers.set(HttpHeaders.IF_MATCH, ifMatch);
+        return restTemplate.exchange(
+                apiUrl("/test-suites/" + suite.getId() + "/metric-sets"),
+                HttpMethod.PUT,
+                new HttpEntity<>(base.getBody(), headers),
+                type);
     }
 
     private TestSuiteResponseDto getSuite() {

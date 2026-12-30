@@ -19,6 +19,7 @@ import com.epam.aidial.evaluation.runner.dto.ValidationWarningCode;
 import com.epam.aidial.evaluation.runner.dto.ValidationWarningDto;
 import com.epam.aidial.evaluation.service.domain.SuiteMetricContextValidator.SuiteMetricContext;
 import com.epam.aidial.evaluation.service.domain.dto.AggregatedMetricDefinitionResponseDto;
+import com.epam.aidial.evaluation.service.domain.dto.MetricDefinitionWriteResult;
 import com.epam.aidial.evaluation.service.domain.dto.TestSuiteMetricDefinitionRequestDto;
 import com.epam.aidial.evaluation.service.domain.dto.TestSuiteMetricDefinitionResponseDto;
 import com.epam.aidial.evaluation.service.domain.dto.ValidationResult;
@@ -63,6 +64,9 @@ class TestSuiteMetricDefinitionServiceTest {
     private SuiteMetricContextValidator contextValidator;
 
     @Mock
+    private MetricNameCollisionChecker collisionChecker;
+
+    @Mock
     private TestSuiteMetricDefinitionMapper mapper;
 
     @Mock
@@ -80,17 +84,19 @@ class TestSuiteMetricDefinitionServiceTest {
         final UUID metricId = UUID.randomUUID();
         TestSuiteMetricDefinitionRequestDto request = new TestSuiteMetricDefinitionRequestDto();
         when(metricSetService.findOrCreatePrivateSet(SUITE_ID, null)).thenReturn(set(SET_ID));
-        when(setMetricDefinitionService.create(SET_ID, request))
-                .thenReturn(TestSuiteMetricDefinitionResponseDto.builder()
-                        .id(metricId)
-                        .build());
+        when(setMetricDefinitionService.create(SET_ID, request, null))
+                .thenReturn(new MetricDefinitionWriteResult(
+                        TestSuiteMetricDefinitionResponseDto.builder()
+                                .id(metricId)
+                                .build(),
+                        1L));
         stubReadInContext(metricId, true);
 
         TestSuiteMetricDefinitionResponseDto result = service.create(SUITE_ID, request, null);
 
         var order = inOrder(metricSetService, setMetricDefinitionService);
         order.verify(metricSetService).findOrCreatePrivateSet(SUITE_ID, null);
-        order.verify(setMetricDefinitionService).create(SET_ID, request);
+        order.verify(setMetricDefinitionService).create(SET_ID, request, null);
         assertThat(result.getId()).isEqualTo(metricId);
     }
 
@@ -101,7 +107,7 @@ class TestSuiteMetricDefinitionServiceTest {
         when(metricSetService.findOrCreatePrivateSet(SUITE_ID, null)).thenReturn(set(SET_ID));
         doThrow(new MetricSetRuleException(MetricSetErrorCode.METRIC_NAME_COLLISION, "collision"))
                 .when(setMetricDefinitionService)
-                .create(SET_ID, request);
+                .create(SET_ID, request, null);
 
         assertThatThrownBy(() -> service.create(SUITE_ID, request, null))
                 .isInstanceOfSatisfying(
@@ -136,7 +142,8 @@ class TestSuiteMetricDefinitionServiceTest {
 
         service.update(SUITE_ID, metricId, request);
 
-        verify(setMetricDefinitionService).update(publicSetId, metricId, request);
+        // The legacy endpoint has no If-Match: the set edit is unconditional.
+        verify(setMetricDefinitionService).update(publicSetId, metricId, request, null);
     }
 
     @Test
@@ -149,7 +156,7 @@ class TestSuiteMetricDefinitionServiceTest {
                 .isInstanceOf(EntityNotFoundException.class);
         assertThatThrownBy(() -> service.delete(SUITE_ID, metricId)).isInstanceOf(EntityNotFoundException.class);
 
-        verify(setMetricDefinitionService, never()).delete(any(), any());
+        verify(setMetricDefinitionService, never()).delete(any(), any(), any());
     }
 
     @Test
@@ -165,7 +172,7 @@ class TestSuiteMetricDefinitionServiceTest {
         service.delete(SUITE_ID, metricId);
 
         var order = inOrder(setMetricDefinitionService, metricSetService);
-        order.verify(setMetricDefinitionService).delete(SET_ID, metricId);
+        order.verify(setMetricDefinitionService).delete(SET_ID, metricId, null);
         order.verify(metricSetService).deletePrivateSetIfEmpty(SET_ID);
     }
 
@@ -181,7 +188,7 @@ class TestSuiteMetricDefinitionServiceTest {
         TestSuiteMetricDefinition entity =
                 TestSuiteMetricDefinition.builder().id(metricId).build();
         when(repository.findByIdAndTestSuiteId(metricId, SUITE_ID)).thenReturn(Optional.of(entity));
-        when(mapper.toDto(entity)).thenReturn(stored);
+        when(mapper.toDto(entity, SUITE_ID)).thenReturn(stored);
         AggregatedMetricDefinition aggregated =
                 AggregatedMetricDefinition.builder().id(metricId).build();
         when(repository.findAllAggregatedByTestSuiteId(SUITE_ID)).thenReturn(List.of(aggregated));
@@ -234,6 +241,38 @@ class TestSuiteMetricDefinitionServiceTest {
     }
 
     @Test
+    @DisplayName("A name duplicated across attached sets is skipped for the run, both occurrences")
+    void findAllEnabledAndValid_skipsDuplicatedNames() {
+        AggregatedMetricDefinition runnable = AggregatedMetricDefinition.builder()
+                .id(UUID.randomUUID())
+                .name("Relevance")
+                .build();
+        AggregatedMetricDefinition duplicateA = AggregatedMetricDefinition.builder()
+                .id(UUID.randomUUID())
+                .name("Faithfulness")
+                .build();
+        AggregatedMetricDefinition duplicateB = AggregatedMetricDefinition.builder()
+                .id(UUID.randomUUID())
+                .name("FAITHFULNESS")
+                .build();
+        when(repository.findAllEnabledAndValidAggregatedByTestSuiteId(SUITE_ID))
+                .thenReturn(List.of(runnable, duplicateA, duplicateB));
+        when(collisionChecker.findDuplicateNames(SUITE_ID)).thenReturn(List.of("faithfulness"));
+        TestSuite suite = TestSuite.builder().id(SUITE_ID).build();
+        when(suiteProvider.getSuite(SUITE_ID)).thenReturn(suite);
+        SuiteMetricContext context = new SuiteMetricContext("[]", "[]");
+        when(contextValidator.contextOf(suite)).thenReturn(context);
+        when(contextValidator.validate(runnable, context))
+                .thenReturn(ValidationResult.builder()
+                        .valid(true)
+                        .warnings(List.of())
+                        .build());
+
+        assertThat(service.findAllEnabledAndValidAggregatedByTestSuiteId(SUITE_ID))
+                .containsExactly(runnable);
+    }
+
+    @Test
     @DisplayName("A suite without candidate metrics needs no context lookup")
     void findAllEnabledAndValid_noCandidates_skipsContext() {
         when(repository.findAllEnabledAndValidAggregatedByTestSuiteId(SUITE_ID)).thenReturn(List.of());
@@ -258,8 +297,8 @@ class TestSuiteMetricDefinitionServiceTest {
                 .id(second.getId())
                 .build();
         when(repository.findAllAggregatedByTestSuiteId(SUITE_ID)).thenReturn(List.of(first, second));
-        when(mapper.toAggregatedDto(first)).thenReturn(firstDto);
-        when(mapper.toAggregatedDto(second)).thenReturn(secondDto);
+        when(mapper.toAggregatedDto(first, SUITE_ID)).thenReturn(firstDto);
+        when(mapper.toAggregatedDto(second, SUITE_ID)).thenReturn(secondDto);
 
         assertThat(service.listAggregated(SUITE_ID)).containsExactly(firstDto, secondDto);
     }
@@ -280,7 +319,7 @@ class TestSuiteMetricDefinitionServiceTest {
         org.mockito.Mockito.lenient()
                 .when(repository.findByIdAndTestSuiteId(entity.getId(), SUITE_ID))
                 .thenReturn(Optional.of(entity));
-        when(mapper.toDto(entity))
+        when(mapper.toDto(entity, SUITE_ID))
                 .thenReturn(TestSuiteMetricDefinitionResponseDto.builder()
                         .id(entity.getId())
                         .valid(valid)

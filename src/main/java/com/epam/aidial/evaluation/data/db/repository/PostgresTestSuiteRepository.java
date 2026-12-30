@@ -266,6 +266,32 @@ public class PostgresTestSuiteRepository implements TestSuiteRepository {
     }
 
     @Override
+    public boolean lockById(UUID id) {
+        return dsl.select(TEST_SUITES.ID)
+                .from(TEST_SUITES)
+                .where(TEST_SUITES.ID.eq(id.toString()))
+                .forUpdate()
+                .fetchOptional()
+                .isPresent();
+    }
+
+    @Override
+    public long bumpVersion(UUID id, Long expectedVersion, long updatedAt) {
+        Condition condition = TEST_SUITES.ID.eq(id.toString());
+        if (expectedVersion != null) {
+            condition = condition.and(TEST_SUITES.VERSION.eq(expectedVersion));
+        }
+        return dsl.update(TEST_SUITES)
+                .set(TEST_SUITES.VERSION, TEST_SUITES.VERSION.add(1))
+                .set(TEST_SUITES.UPDATED_AT_MS, updatedAt)
+                .where(condition)
+                .returning(TEST_SUITES.VERSION)
+                .fetchOptional(TEST_SUITES.VERSION)
+                .orElseThrow(() -> new OptimisticLockException(
+                        "TestSuite version conflict: expected version " + expectedVersion + " for id " + id));
+    }
+
+    @Override
     public List<TestSuite> findSuitesReferencingDataset(UUID datasetId) {
         return dsl.selectFrom(TEST_SUITES)
                 .where(TEST_SUITES.DATASET_ID.eq(datasetId.toString()))

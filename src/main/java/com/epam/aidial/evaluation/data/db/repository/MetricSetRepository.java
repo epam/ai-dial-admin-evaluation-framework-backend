@@ -58,8 +58,16 @@ public interface MetricSetRepository {
             long updatedAt,
             long expectedVersion);
 
-    /** Bumps {@code version} and {@code updated_at_ms} after the set's metric definitions changed. */
-    void bumpVersion(UUID id);
+    /**
+     * Bumps {@code version} and {@code updated_at_ms} after the set's metric definitions changed. With
+     * {@code expectedVersion} (a client's {@code If-Match}) the write is guarded by it; without it the bump is
+     * unconditional.
+     *
+     * @return the new version
+     * @throws com.epam.aidial.evaluation.data.db.exception.OptimisticLockException when {@code expectedVersion} does
+     *     not match, or the set no longer exists
+     */
+    long bumpVersion(UUID id, Long expectedVersion);
 
     // -- suite links --
 
@@ -88,4 +96,10 @@ public interface MetricSetRepository {
     List<MetricSetDependent> findDependents(UUID metricSetId);
 
     long countDependents(UUID metricSetId);
+
+    /**
+     * Names of the suites the set is attached to in which another attached set already has a metric called
+     * {@code metricName} (ignoring case), ascending. One indexed query regardless of the number of dependents.
+     */
+    List<String> findSuiteNamesWithMetricNameInOtherSets(UUID metricSetId, String metricName);
 }

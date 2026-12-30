@@ -28,6 +28,7 @@ import com.epam.aidial.evaluation.service.domain.exception.MetricSetRuleExceptio
 import com.epam.aidial.evaluation.service.domain.exception.ValidationException;
 import com.epam.aidial.evaluation.service.domain.mapper.MetricSetMapper;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -58,6 +59,9 @@ class MetricSetCloneServiceTest {
     private MetricNameCollisionChecker collisionChecker;
 
     @Mock
+    private MetricSetFileRefGuard fileRefGuard;
+
+    @Mock
     private AuthorResolver authorResolver;
 
     @Mock
@@ -83,6 +87,7 @@ class MetricSetCloneServiceTest {
                 metricSetService,
                 suiteProvider,
                 collisionChecker,
+                fileRefGuard,
                 new MetricSetMapper(),
                 authorResolver,
                 revalidationProperties,
@@ -95,8 +100,7 @@ class MetricSetCloneServiceTest {
     @DisplayName("detach with no private set creates one, copies the metrics into it and unattaches the PUBLIC set")
     void detach_withoutPrivateSet_createsPrivateSetAndCopies() {
         stubAttachedPublicSet();
-        when(metricSetRepository.findAttachedPrivateSet(suiteId)).thenReturn(java.util.Optional.empty());
-        when(metricSetService.createPrivateSetFor(suiteId, "user")).thenReturn(privateSet());
+        when(metricSetService.findOrCreatePrivateSet(suiteId, null)).thenReturn(privateSet());
         stubSourceMetrics(publicSetId, metric("Faithfulness"), metric("Relevance"));
 
         service.detach(suiteId, publicSetId, null);
@@ -104,16 +108,18 @@ class MetricSetCloneServiceTest {
         final List<TestSuiteMetricDefinition> copies = capturedInserts();
         assertThat(copies).extracting(TestSuiteMetricDefinition::getName).containsExactly("Faithfulness", "Relevance");
         assertThat(copies).allSatisfy(copy -> assertThat(copy.getMetricSetId()).isEqualTo(privateSetId));
+        verify(fileRefGuard).assertSetCopyableInto(publicSetId, suiteId);
         verify(metricSetRepository).detach(suiteId, publicSetId);
-        verify(metricSetRepository).bumpVersion(privateSetId);
+        verify(metricSetRepository).bumpVersion(privateSetId, null);
         verify(suiteProvider).refreshScoreWarnings(suiteId);
+        verify(suiteProvider).bumpVersion(suiteId, null);
     }
 
     @Test
-    @DisplayName("detach merges into the suite's existing private set instead of creating another one")
+    @DisplayName("detach copies into the suite's private set obtained through the race-safe find-or-create")
     void detach_withPrivateSet_mergesIntoIt() {
         stubAttachedPublicSet();
-        when(metricSetRepository.findAttachedPrivateSet(suiteId)).thenReturn(java.util.Optional.of(privateSet()));
+        when(metricSetService.findOrCreatePrivateSet(suiteId, null)).thenReturn(privateSet());
         stubSourceMetrics(publicSetId, metric("M2"));
 
         service.detach(suiteId, publicSetId, null);
@@ -143,20 +149,38 @@ class MetricSetCloneServiceTest {
 
         verify(metricDefinitionRepository, never()).batchInsert(any(), anyLong());
         verify(metricSetRepository, never()).detach(any(), any());
-        verify(metricSetService, never()).createPrivateSetFor(any(), any());
+        verify(metricSetService, never()).findOrCreatePrivateSet(any(), any());
+    }
+
+    @Test
+    @DisplayName("detach of a set whose metrics reference another suite's files changes nothing")
+    void detach_foreignSuiteFileReference_changesNothing() {
+        stubAttachedPublicSet();
+        doThrow(new MetricSetRuleException(MetricSetErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET, "file"))
+                .when(fileRefGuard)
+                .assertSetCopyableInto(publicSetId, suiteId);
+
+        assertThatThrownBy(() -> service.detach(suiteId, publicSetId, null))
+                .isInstanceOf(MetricSetRuleException.class)
+                .extracting(e -> ((MetricSetRuleException) e).getErrorCode())
+                .isEqualTo(MetricSetErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET);
+
+        verify(metricSetService, never()).findOrCreatePrivateSet(any(), any());
+        verify(metricDefinitionRepository, never()).batchInsert(any(), anyLong());
+        verify(metricSetRepository, never()).detach(any(), any());
     }
 
     @Test
     @DisplayName("detach rejects a PRIVATE set and a set that is not attached")
     void detach_privateOrNotAttached_isRejected() {
         when(suiteProvider.getSuite(suiteId)).thenReturn(null);
-        when(metricSetRepository.findById(privateSetId)).thenReturn(java.util.Optional.of(privateSet()));
+        when(metricSetRepository.findById(privateSetId)).thenReturn(Optional.of(privateSet()));
 
         assertThatThrownBy(() -> service.detach(suiteId, privateSetId, null))
                 .isInstanceOf(InvalidOperationException.class)
                 .hasMessageContaining("PRIVATE");
 
-        when(metricSetRepository.findById(publicSetId)).thenReturn(java.util.Optional.of(publicSet()));
+        when(metricSetRepository.findById(publicSetId)).thenReturn(Optional.of(publicSet()));
         when(metricSetRepository.isAttached(suiteId, publicSetId)).thenReturn(false);
 
         assertThatThrownBy(() -> service.detach(suiteId, publicSetId, null))
@@ -171,7 +195,7 @@ class MetricSetCloneServiceTest {
     @DisplayName("cloneSet without bindToSuiteId creates a PUBLIC copy named '<source> (clone)' and leaves the source")
     void cloneSet_public_derivesName() {
         final MetricSet source = publicSet();
-        when(metricSetRepository.findById(publicSetId)).thenReturn(java.util.Optional.of(source));
+        when(metricSetRepository.findById(publicSetId)).thenReturn(Optional.of(source));
         when(metricSetRepository.existsPublicByNameIgnoreCase("RAG quality (clone)"))
                 .thenReturn(false);
         when(metricSetRepository.create(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -186,13 +210,29 @@ class MetricSetCloneServiceTest {
             assertThat(copy.getMetricSetId()).isEqualTo(result.getId());
             assertThat(copy.getName()).isEqualTo("M1");
         });
+        verify(fileRefGuard).assertSetShareable(publicSetId);
         verify(metricSetRepository, never()).update(any());
+    }
+
+    @Test
+    @DisplayName("cloneSet as a PUBLIC copy of a set with suite file references creates nothing")
+    void cloneSet_public_suiteFileReference_createsNothing() {
+        when(metricSetRepository.findById(privateSetId)).thenReturn(Optional.of(privateSet()));
+        doThrow(new MetricSetRuleException(MetricSetErrorCode.SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET, "file"))
+                .when(fileRefGuard)
+                .assertSetShareable(privateSetId);
+
+        assertThatThrownBy(() -> service.cloneSet(privateSetId, new MetricSetCloneRequestDto(), null))
+                .isInstanceOf(MetricSetRuleException.class);
+
+        verify(metricSetRepository, never()).create(any());
+        verify(metricDefinitionRepository, never()).batchInsert(any(), anyLong());
     }
 
     @Test
     @DisplayName("cloneSet counts up the derived name while a PUBLIC set already uses it")
     void cloneSet_public_countsUpOnNameClash() {
-        when(metricSetRepository.findById(publicSetId)).thenReturn(java.util.Optional.of(publicSet()));
+        when(metricSetRepository.findById(publicSetId)).thenReturn(Optional.of(publicSet()));
         when(metricSetRepository.existsPublicByNameIgnoreCase("RAG quality (clone)"))
                 .thenReturn(true);
         when(metricSetRepository.existsPublicByNameIgnoreCase("RAG quality (clone 2)"))
@@ -207,10 +247,10 @@ class MetricSetCloneServiceTest {
     @Test
     @DisplayName("cloneSet with bindToSuiteId merges into the suite's private set and returns it")
     void cloneSet_bound_mergesIntoPrivateSet() {
-        when(metricSetRepository.findById(publicSetId)).thenReturn(java.util.Optional.of(publicSet()));
-        when(metricSetRepository.findAttachedPrivateSet(suiteId)).thenReturn(java.util.Optional.empty());
-        when(metricSetService.createPrivateSetFor(suiteId, "user")).thenReturn(privateSet());
-        when(metricSetRepository.findById(privateSetId)).thenReturn(java.util.Optional.of(privateSet()));
+        when(metricSetRepository.findById(publicSetId)).thenReturn(Optional.of(publicSet()));
+        when(metricSetRepository.findAttachedPrivateSet(suiteId)).thenReturn(Optional.empty());
+        when(metricSetService.findOrCreatePrivateSet(suiteId, null)).thenReturn(privateSet());
+        when(metricSetRepository.findById(privateSetId)).thenReturn(Optional.of(privateSet()));
         stubSourceMetrics(publicSetId, metric("M1"));
 
         final MetricSetResponseDto result = service.cloneSet(
@@ -220,6 +260,9 @@ class MetricSetCloneServiceTest {
 
         assertThat(result.getId()).isEqualTo(privateSetId);
         verify(collisionChecker).assertNamesFreeInSuite(eq(suiteId), any(), eq(Set.of()));
+        verify(fileRefGuard).assertSetCopyableInto(publicSetId, suiteId);
+        // The suite gained a private set, so its attachments (and ETag) changed.
+        verify(suiteProvider).bumpVersion(suiteId, null);
         verify(metricSetRepository, never()).create(any());
         assertThat(capturedInserts())
                 .singleElement()
@@ -331,7 +374,7 @@ class MetricSetCloneServiceTest {
 
     private void stubAttachedPublicSet() {
         when(suiteProvider.getSuite(suiteId)).thenReturn(null);
-        when(metricSetRepository.findById(publicSetId)).thenReturn(java.util.Optional.of(publicSet()));
+        when(metricSetRepository.findById(publicSetId)).thenReturn(Optional.of(publicSet()));
         when(metricSetRepository.isAttached(suiteId, publicSetId)).thenReturn(true);
         lenient()
                 .when(metricDefinitionRepository.findNamesByMetricSetIds(Set.of(publicSetId)))

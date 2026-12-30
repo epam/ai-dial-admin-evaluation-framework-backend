@@ -1,6 +1,7 @@
 package com.epam.aidial.evaluation.service.domain;
 
 import com.epam.aidial.evaluation.data.db.exception.InvalidFilterException;
+import com.epam.aidial.evaluation.data.db.exception.OptimisticLockException;
 import com.epam.aidial.evaluation.data.db.model.MetricDeclarationVersion;
 import com.epam.aidial.evaluation.data.db.model.MetricSet;
 import com.epam.aidial.evaluation.data.db.model.MetricSetVisibility;
@@ -14,6 +15,7 @@ import com.epam.aidial.evaluation.data.db.repository.TestSuiteMetricDefinitionRe
 import com.epam.aidial.evaluation.runner.config.logging.LogExecution;
 import com.epam.aidial.evaluation.runner.dto.PageResponseDto;
 import com.epam.aidial.evaluation.runner.util.ValidationWarningsSerializer;
+import com.epam.aidial.evaluation.service.domain.dto.MetricDefinitionWriteResult;
 import com.epam.aidial.evaluation.service.domain.dto.MetricParameterBindingDto;
 import com.epam.aidial.evaluation.service.domain.dto.TestSuiteMetricDefinitionRequestDto;
 import com.epam.aidial.evaluation.service.domain.dto.TestSuiteMetricDefinitionResponseDto;
@@ -23,6 +25,7 @@ import com.epam.aidial.evaluation.service.domain.exception.EntityNotFoundExcepti
 import com.epam.aidial.evaluation.service.domain.exception.FilterValidationException;
 import com.epam.aidial.evaluation.service.domain.exception.UniqueConstraintViolationDetector;
 import com.epam.aidial.evaluation.service.domain.exception.ValidationException;
+import com.epam.aidial.evaluation.service.domain.exception.VersionConflictException;
 import com.epam.aidial.evaluation.service.domain.filter.FilterParser;
 import com.epam.aidial.evaluation.service.domain.mapper.TestSuiteMetricDefinitionMapper;
 import com.epam.aidial.evaluation.service.domain.sort.SortParser;
@@ -44,9 +47,12 @@ import org.springframework.transaction.annotation.Transactional;
  * validation result on the row. Binding references to test case or response columns are checked per suite, in the
  * context of each attached suite, not here.
  *
- * <p>Writes take no row locks: a create or rename in a PRIVATE set checks the name against the suite's other sets
- * (best-effort); a PUBLIC set is not checked, to avoid querying every dependent suite. A clash is flagged on the
- * suite's metrics and refused at run creation. The set's {@code version} is bumped. The attached suites' score warnings are refreshed after each write.
+ * <p>Writes take no explicit row lock (the set's {@code version} bump locks the set row until commit, so writers of
+ * one set queue). A create or rename checks the name against the other sets of every suite the set is
+ * attached to (one query, PUBLIC and PRIVATE sets alike; best-effort, so a concurrent clash is still flagged on the
+ * suite's metrics and refused at run creation). A metric written into a PUBLIC set must not reference a test suite's
+ * files ({@link MetricSetFileRefGuard}). Every write bumps the set's {@code version}, guarded by the client's
+ * optional {@code If-Match} ({@code expectedVersion}), and refreshes the attached suites' score warnings.
  */
 @Slf4j
 @Service
@@ -66,16 +72,23 @@ public class MetricSetMetricDefinitionService {
     private final MetricNameCollisionChecker collisionChecker;
     private final MetricSetUsageChecker usageChecker;
     private final MetricSetDependents dependents;
+    private final MetricSetFileRefGuard fileRefGuard;
 
+    /**
+     * @param expectedVersion the set version from the client's {@code If-Match}, or {@code null} for no check
+     * @throws VersionConflictException {@code expectedVersion} does not match the set's version
+     */
     @Transactional("metaTransactionManager")
-    public TestSuiteMetricDefinitionResponseDto create(UUID metricSetId, TestSuiteMetricDefinitionRequestDto dto) {
+    public MetricDefinitionWriteResult create(
+            UUID metricSetId, TestSuiteMetricDefinitionRequestDto dto, Long expectedVersion) {
         log.info("Creating metric definition '{}' in metric set {}", dto.getName(), metricSetId);
-        final MetricSet set = requireSet(metricSetId);
+        final MetricSet set = requireSet(metricSetId, expectedVersion);
         final ValidationResult result = validateHard(dto);
 
-        assertNameFreeForWrite(set, dto.getName());
+        collisionChecker.assertNameFreeForWrite(metricSetId, dto.getName());
 
         final TestSuiteMetricDefinition entity = mapper.toEntityForSet(dto, metricSetId);
+        assertShareableIfPublic(set, entity);
         applyValidation(entity, result);
         final TestSuiteMetricDefinition saved;
         try {
@@ -84,10 +97,13 @@ public class MetricSetMetricDefinitionService {
             rethrowDuplicateName(ex, dto.getName());
             throw ex;
         }
-        metricSetRepository.bumpVersion(metricSetId);
+        final long version = bumpVersion(metricSetId, expectedVersion);
         dependents.refreshScoreWarnings(metricSetId);
-        return mapper.toDto(
-                repository.findByIdAndMetricSetId(saved.getId(), metricSetId).orElseThrow());
+        return new MetricDefinitionWriteResult(
+                mapper.toDto(repository
+                        .findByIdAndMetricSetId(saved.getId(), metricSetId)
+                        .orElseThrow()),
+                version);
     }
 
     @Transactional(value = "metaTransactionManager", readOnly = true)
@@ -117,11 +133,15 @@ public class MetricSetMetricDefinitionService {
         }
     }
 
+    /**
+     * @param expectedVersion the set version from the client's {@code If-Match}, or {@code null} for no check
+     * @throws VersionConflictException {@code expectedVersion} does not match the set's version
+     */
     @Transactional("metaTransactionManager")
-    public TestSuiteMetricDefinitionResponseDto update(
-            UUID metricSetId, UUID id, TestSuiteMetricDefinitionRequestDto dto) {
+    public MetricDefinitionWriteResult update(
+            UUID metricSetId, UUID id, TestSuiteMetricDefinitionRequestDto dto, Long expectedVersion) {
         log.info("Updating metric definition {} in metric set {}", id, metricSetId);
-        final MetricSet set = requireSet(metricSetId);
+        final MetricSet set = requireSet(metricSetId, expectedVersion);
         final ValidationResult result = validateHard(dto);
 
         final TestSuiteMetricDefinition existing =
@@ -130,10 +150,11 @@ public class MetricSetMetricDefinitionService {
             guardSharedMetrics(set, existing.getName());
         }
         if (!existing.getName().equalsIgnoreCase(dto.getName())) {
-            assertNameFreeForWrite(set, dto.getName());
+            collisionChecker.assertNameFreeForWrite(metricSetId, dto.getName());
         }
 
         mapper.update(existing, dto);
+        assertShareableIfPublic(set, existing);
         applyValidation(existing, result);
         try {
             repository.update(existing);
@@ -141,25 +162,31 @@ public class MetricSetMetricDefinitionService {
             rethrowDuplicateName(ex, dto.getName());
             throw ex;
         }
-        metricSetRepository.bumpVersion(metricSetId);
+        final long version = bumpVersion(metricSetId, expectedVersion);
         dependents.refreshScoreWarnings(metricSetId);
-        return mapper.toDto(repository.findByIdAndMetricSetId(id, metricSetId).orElseThrow());
+        return new MetricDefinitionWriteResult(
+                mapper.toDto(repository.findByIdAndMetricSetId(id, metricSetId).orElseThrow()), version);
     }
 
     /**
      * Deletes the metric definition. An emptied set is kept: for a PUBLIC set other suites reference it, and an
      * emptied PRIVATE set is only dropped by the suite-scoped alias, never here.
+     *
+     * @param expectedVersion the set version from the client's {@code If-Match}, or {@code null} for no check
+     * @return the set's version after the delete
+     * @throws VersionConflictException {@code expectedVersion} does not match the set's version
      */
     @Transactional("metaTransactionManager")
-    public void delete(UUID metricSetId, UUID id) {
+    public long delete(UUID metricSetId, UUID id, Long expectedVersion) {
         log.info("Deleting metric definition {} from metric set {}", id, metricSetId);
-        final MetricSet set = requireSet(metricSetId);
+        final MetricSet set = requireSet(metricSetId, expectedVersion);
         final TestSuiteMetricDefinition existing =
                 repository.findByIdAndMetricSetId(id, metricSetId).orElseThrow(() -> metricNotFound(id));
         guardSharedMetrics(set, existing.getName());
         repository.deleteById(id);
-        metricSetRepository.bumpVersion(metricSetId);
+        final long version = bumpVersion(metricSetId, expectedVersion);
         dependents.refreshScoreWarnings(metricSetId);
+        return version;
     }
 
     /**
@@ -196,22 +223,37 @@ public class MetricSetMetricDefinitionService {
         entity.setValidationWarnings(warningsSerializer.serializeWarnings(result.getWarnings()));
     }
 
-    /**
-     * Name pre-check against the sibling sets of the suites the set is attached to. Only a PRIVATE set (one suite) is
-     * checked: for a PUBLIC set shared by many suites it would query every dependent suite on each write, so a
-     * clash there is surfaced by the dependents endpoint (client warns before editing), the read-time duplicate flag
-     * on the suite's metrics and the {@code createRun} guard instead.
-     */
-    private void assertNameFreeForWrite(MetricSet set, String name) {
-        if (set.getVisibility() == MetricSetVisibility.PRIVATE) {
-            collisionChecker.assertNameFreeForWrite(set.getId(), name);
+    /** A PUBLIC set is shared by many suites, so its metrics must not depend on one suite's files. */
+    private void assertShareableIfPublic(MetricSet set, TestSuiteMetricDefinition entity) {
+        if (set.getVisibility() == MetricSetVisibility.PUBLIC) {
+            fileRefGuard.assertShareable(entity.getName(), entity.getConfigBindings(), entity.getInputBindings());
         }
+    }
+
+    /** The set, after an early {@code If-Match} check; {@link #bumpVersion} closes the remaining race. */
+    private MetricSet requireSet(UUID metricSetId, Long expectedVersion) {
+        final MetricSet set = requireSet(metricSetId);
+        if (expectedVersion != null && !expectedVersion.equals(set.getVersion())) {
+            throw new VersionConflictException(
+                    "Metric set version conflict: expected " + expectedVersion + " but current is " + set.getVersion(),
+                    metricSetId,
+                    expectedVersion);
+        }
+        return set;
     }
 
     private MetricSet requireSet(UUID metricSetId) {
         return metricSetRepository
                 .findById(metricSetId)
                 .orElseThrow(() -> new EntityNotFoundException("Metric set not found with id: " + metricSetId));
+    }
+
+    private long bumpVersion(UUID metricSetId, Long expectedVersion) {
+        try {
+            return metricSetRepository.bumpVersion(metricSetId, expectedVersion);
+        } catch (OptimisticLockException ex) {
+            throw new VersionConflictException(ex.getMessage(), metricSetId, expectedVersion);
+        }
     }
 
     private static EntityNotFoundException metricNotFound(UUID id) {

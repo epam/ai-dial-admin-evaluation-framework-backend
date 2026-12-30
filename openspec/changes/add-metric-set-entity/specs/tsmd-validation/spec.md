@@ -13,7 +13,7 @@ Status: **Planned**
 - **THEN** it SHALL not run for any attached suite
 
 ### Requirement: Cross-set metric name uniqueness
-Metric names SHALL be unique case-insensitively across all sets attached to one suite. The check SHALL run on attach, on create/update/rename of a metric in a PRIVATE set (a PUBLIC set shared by many suites is not checked on write; clients SHOULD consult the set's dependents listing before editing it), and on clone. The check takes no locks and is best-effort: a violation SHALL return HTTP 409 `METRIC_NAME_COLLISION` naming the metric and sets, while a duplicate left by concurrent writers SHALL be flagged invalid on the suite-scoped metric reads and SHALL make run creation fail with HTTP 409 `INVALID_OPERATION`.
+Metric names SHALL be unique case-insensitively across all sets attached to one suite. The check SHALL run on attach, on create/update/rename of a metric in any set (PUBLIC or PRIVATE, one query across every suite the set is attached to), and on clone. The check takes no locks of its own and is best-effort: a violation SHALL return HTTP 409 `METRIC_NAME_COLLISION` naming the metric and sets, while a duplicate left by concurrent writers SHALL be flagged invalid on the suite-scoped metric reads and SHALL make run creation fail with HTTP 409 `INVALID_OPERATION`.
 Status: **Planned**
 
 #### Scenario: Collision on attach

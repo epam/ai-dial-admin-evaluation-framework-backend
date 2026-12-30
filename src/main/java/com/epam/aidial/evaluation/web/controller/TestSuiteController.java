@@ -240,7 +240,9 @@ public class TestSuiteController {
             description = "Replaces the PUBLIC Metric Sets attached to the suite with exactly the listed ones"
                     + " (idempotent, at most 20). The suite's PRIVATE set is never detached by omission and does"
                     + " not have to be listed. Metric names must stay unique, ignoring case, across all attached"
-                    + " sets. The suite's score-reference warnings are recomputed over the new union.",
+                    + " sets. The suite's score-reference warnings are recomputed over the new union. A change bumps"
+                    + " the suite's version (new ETag); send If-Match with the suite version to guard against a"
+                    + " concurrent change.",
             requestBody =
                     @RequestBody(
                             description = "The PUBLIC Metric Set ids the suite should have attached",
@@ -255,17 +257,22 @@ public class TestSuiteController {
                     @Content(
                             mediaType = "application/json",
                             schema = @Schema(implementation = TestSuiteResponseDto.class)))
-    @ApiResponse(responseCode = "400", description = "Duplicate ids or more than 20 PUBLIC sets")
+    @ApiResponse(responseCode = "400", description = "Duplicate ids, a non-PUBLIC set, or more than 20 PUBLIC sets")
     @ApiResponse(responseCode = "404", description = "Test suite or Metric Set not found")
     @ApiResponse(
             responseCode = "409",
-            description = "A PRIVATE set is attached to another suite (PRIVATE_METRIC_SET_ALREADY_ATTACHED), or metric"
-                    + " names collide across the resulting sets (METRIC_NAME_COLLISION)")
+            description = "If-Match does not match the suite version (VERSION_CONFLICT), a PRIVATE set is attached to"
+                    + " another suite (PRIVATE_METRIC_SET_ALREADY_ATTACHED), or metric names collide across the"
+                    + " resulting sets (METRIC_NAME_COLLISION)")
     public ResponseEntity<TestSuiteResponseDto> replaceMetricSets(
             @Parameter(description = "Test suite ID") @PathVariable UUID id,
+            @Parameter(description = "Optional current suite version (ETag); 409 when it does not match")
+                    @RequestHeader(value = "If-Match", required = false)
+                    String ifMatch,
             @Valid @org.springframework.web.bind.annotation.RequestBody TestSuiteMetricSetsRequestDto request) {
 
-        TestSuiteResponseDto suite = testSuiteService.replaceMetricSets(id, request);
+        final Long expectedVersion = ifMatch == null ? null : parseVersion(ifMatch);
+        TestSuiteResponseDto suite = testSuiteService.replaceMetricSets(id, request, expectedVersion);
         return ResponseEntity.ok().eTag(etag(suite.getVersion())).body(suite);
     }
 
@@ -275,7 +282,7 @@ public class TestSuiteController {
             description = "Turns an attached PUBLIC Metric Set into the suite's own copy: when the suite has no"
                     + " private set, a PRIVATE copy becomes its private set; otherwise the metrics are copied into"
                     + " the existing private set. The PUBLIC set is then unattached from this suite and is otherwise"
-                    + " unchanged; other suites keep using it.")
+                    + " unchanged; other suites keep using it. Bumps the suite's version (new ETag).")
     @ApiResponse(
             responseCode = "200",
             description = "Set detached; metricSetIds lists every set now attached",
@@ -286,8 +293,9 @@ public class TestSuiteController {
     @ApiResponse(responseCode = "404", description = "Test suite or Metric Set not found")
     @ApiResponse(
             responseCode = "409",
-            description = "The set is PRIVATE or not attached to the suite (INVALID_OPERATION), or a metric name"
-                    + " collides with the suite's other sets (METRIC_NAME_COLLISION)")
+            description = "The set is PRIVATE or not attached to the suite (INVALID_OPERATION), a metric name"
+                    + " collides with the suite's other sets (METRIC_NAME_COLLISION), or a metric references another"
+                    + " test suite's files (SUITE_FILE_REFERENCE_IN_SHARED_METRIC_SET)")
     public ResponseEntity<TestSuiteResponseDto> detachMetricSet(
             @Parameter(description = "Test suite ID") @PathVariable UUID id,
             @Parameter(description = "Metric Set ID") @PathVariable UUID metricSetId,
